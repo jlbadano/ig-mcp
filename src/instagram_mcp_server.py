@@ -31,6 +31,13 @@ from .models.instagram_models import (
 # Configure logging
 logger = structlog.get_logger(__name__)
 
+# Metric names exposed by the get_media_insights tool. Derived from InsightMetric
+# so the JSON schema never drifts from the enum; account-level metrics excluded.
+ACCOUNT_ONLY_INSIGHT_METRICS = frozenset({InsightMetric.WEBSITE_CLICKS})
+MEDIA_INSIGHT_METRIC_NAMES: List[str] = [
+    m.value for m in InsightMetric if m not in ACCOUNT_ONLY_INSIGHT_METRICS
+]
+
 # Global Instagram client
 instagram_client: Optional[InstagramClient] = None
 
@@ -117,19 +124,23 @@ class InstagramMCPServer:
                                 "type": "array",
                                 "items": {
                                     "type": "string",
-                                    "enum": [
-                                        "reach",
-                                        "likes",
-                                        "comments",
-                                        "shares",
-                                        "saved",
-                                        "video_views",
-                                    ],
+                                    "enum": MEDIA_INSIGHT_METRIC_NAMES,
                                 },
                                 "description": (
-                                    "Specific metrics to retrieve (optional, "
-                                    "gets all available if not specified). "
-                                    "Note: video_views only works for video posts"
+                                    "Specific metrics to retrieve (optional; defaults "
+                                    "to reach, likes, comments, shares, saved, views). "
+                                    "Graph API v27 media metrics - reach, likes, "
+                                    "comments, shares, saved, views, total_interactions, "
+                                    "reposts, profile_visits, profile_activity, follows; "
+                                    "reels-only: ig_reels_avg_watch_time, "
+                                    "ig_reels_video_view_total_time, reels_skip_rate, "
+                                    "crossposted_views; facebook_views (throws if not "
+                                    "shared to Facebook); total_likes, total_comments, "
+                                    "total_views (documented as Facebook Login "
+                                    "only); impressions is "
+                                    "deprecated for media created after 2024-07-02. "
+                                    "Metrics rejected for the given media type are "
+                                    "dropped and the request is retried with the rest."
                                 ),
                             },
                         },
