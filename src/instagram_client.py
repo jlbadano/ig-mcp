@@ -3,6 +3,7 @@ Instagram API client for MCP server.
 """
 
 import json
+import re
 from datetime import datetime, timedelta
 from io import BytesIO
 from typing import Any, Dict, List, Optional
@@ -32,6 +33,22 @@ from .models.instagram_models import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Matches the Graph API error #100 that lists the metrics valid for a media
+# object, e.g. "(#100) metric[5] must be one of the following values: reach, views, ..."
+_VALID_METRICS_RE = re.compile(
+    r"must be one of the following values:\s*([a-z0-9_,\s]+)", re.IGNORECASE
+)
+# Matches the Graph API error #100 raised when known metrics are not available
+# for the media type, e.g. "(#100) The Media Insights API does not support the
+# ig_reels_avg_watch_time, reels_skip_rate metric for this media product type."
+# The API lists every unsupported metric comma-separated but keeps "metric"
+# in the singular.
+_UNSUPPORTED_METRIC_RE = re.compile(
+    r"does not support the ([a-z0-9_]+(?:,\s*[a-z0-9_]+)*) metrics? "
+    r"for this media product type",
+    re.IGNORECASE,
+)
 
 
 class InstagramAPIError(Exception):
@@ -374,10 +391,49 @@ class InstagramClient:
             logger.error("Failed to get media posts", error=str(e))
             raise InstagramAPIError(f"Failed to get media posts: {str(e)}")
 
+    @staticmethod
+    def _metrics_accepted_by_api(
+        metrics: List[InsightMetric], error: InstagramAPIError
+    ) -> Optional[List[InsightMetric]]:
+        """Return the requested metrics that the API accepts for this media.
+
+        Handles both Graph API error #100 rejections seen in practice:
+
+        - unknown metric name: ``metric[5] must be one of the following
+          values: reach, views, ...`` -> keep the requested metrics in that list;
+        - metric not available for the media type: ``The Media Insights API does
+          not support the ig_reels_avg_watch_time, reels_skip_rate metric for
+          this media product type`` -> drop the named metrics (all rejected
+          ones are listed comma-separated in a single message).
+
+        Returns ``None`` when the error is not that kind of rejection, so the
+        caller re-raises the original error.
+        """
+        if error.error_code != 100:
+            return None
+        message = error.message or ""
+        match = _VALID_METRICS_RE.search(message)
+        if match:
+            valid = {name.strip() for name in match.group(1).split(",")}
+            return [m for m in metrics if m.value in valid]
+        match = _UNSUPPORTED_METRIC_RE.search(message)
+        if match:
+            rejected = {name.strip() for name in match.group(1).split(",")}
+            return [m for m in metrics if m.value not in rejected]
+        return None
+
     async def get_media_insights(
         self, media_id: str, metrics: Optional[List[InsightMetric]] = None
     ) -> List[MediaInsight]:
-        """Get insights for a specific media post."""
+        """Get insights for a specific media post.
+
+        The Graph API rejects the whole request (error #100) if any metric is
+        unknown or not available for the media type - e.g. a reels-only metric
+        on an image. In that case the rejected metrics are dropped and the
+        request is retried with the remaining ones; the loop also covers the
+        case of the API naming one metric per rejection, bounded by the number
+        of requested metrics.
+        """
         if not metrics:
             metrics = [
                 InsightMetric.REACH,
@@ -385,14 +441,31 @@ class InstagramClient:
                 InsightMetric.COMMENTS,
                 InsightMetric.SHARES,
                 InsightMetric.SAVED,
+                InsightMetric.VIEWS,
             ]
 
-        params = {"metric": ",".join([m.value for m in metrics])}
+        remaining = list(metrics)
 
         try:
-            data = await self._make_request(
-                "GET", f"{media_id}/insights", params=params
-            )
+            while True:
+                params = {"metric": ",".join([m.value for m in remaining])}
+                try:
+                    data = await self._make_request(
+                        "GET", f"{media_id}/insights", params=params
+                    )
+                    break
+                except InstagramAPIError as e:
+                    accepted = self._metrics_accepted_by_api(remaining, e)
+                    if accepted is None or not accepted or len(accepted) == len(remaining):
+                        raise
+                    logger.warning(
+                        "Dropping metrics rejected by Instagram API, retrying",
+                        media_id=media_id,
+                        dropped=sorted(m.value for m in remaining if m not in accepted),
+                        kept=[m.value for m in accepted],
+                    )
+                    remaining = accepted
+
             insights = []
 
             for item in data.get("data", []):
