@@ -11,8 +11,11 @@
         "FACEBOOK_APP_ID": "your_facebook_app_id",
         "FACEBOOK_APP_SECRET": "your_facebook_app_secret",
         "INSTAGRAM_BUSINESS_ACCOUNT_ID": "your_instagram_business_account_id",
-        "LOG_LEVEL": "INFO"
+        "LOG_LEVEL": "INFO",
+        "MCP_TRANSPORT": "stdio"
       }
     }
-  }
+  },
+  "_comment_instagram_login": "For Instagram Login (no Page), set INSTAGRAM_AUTH_MODE=instagram_login, set INSTAGRAM_USER_ID, and omit INSTAGRAM_BUSINESS_ACCOUNT_ID if unused. FACEBOOK_APP_ID/SECRET still needed for exchange/debug token tools.",
+  "_comment_http": "For Streamable HTTP instead of stdio, set MCP_TRANSPORT=streamable_http (defaults to 127.0.0.1:8000/mcp). See env.example."
 }

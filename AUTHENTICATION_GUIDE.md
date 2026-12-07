@@ -4,7 +4,7 @@ ig-mcp supports **two official Meta auth modes**. Pick one Meta app configuratio
 
 | Mode | Env | Host | Facebook Page | Best for |
 | --- | --- | --- | --- | --- |
-| **Facebook Login** (default) | `INSTAGRAM_AUTH_MODE=facebook_login` | `graph.facebook.com` | Required | Existing Page-linked Business setups; hashtags / Page tools later |
+| **Facebook Login** (default) | `INSTAGRAM_AUTH_MODE=facebook_login` | `graph.facebook.com` | Required | Page-linked setups; hashtags (Public Content Access); Page discovery |
 | **Instagram Login** | `INSTAGRAM_AUTH_MODE=instagram_login` | `graph.instagram.com` | **Not** required | Creators/Businesses without a Page ([issue #32](https://github.com/jlbadano/ig-mcp/issues/32)) |
 
 Both require an Instagram **professional** account (Business or Creator). Personal accounts are not supported. Scraping / unofficial APIs are out of scope.
@@ -47,12 +47,17 @@ FACEBOOK_APP_SECRET=your_meta_app_secret
 ```
 
 ### Feature notes (Instagram Login)
-- ✅ Profile, media, publish, insights, comment moderation, DMs (with messaging permission)
+- ✅ Profile, media, publish (feed/reel/story/carousel), insights, comment moderation, DMs (with messaging permission)
 - ✅ Token tools: `exchange_access_token`, `refresh_access_token`, `debug_access_token`
 - ❌ Facebook Page discovery (`get_account_pages`)
 - ❌ Hashtag search / recent / top media (use `facebook_login` + Public Content Access)
 - ❌ Product tagging / partnership ads (Meta platform limits)
 - Messaging host is `graph.instagram.com` (`me/conversations`, `/{ig-user-id}/messages`)
+
+### Feature notes (Facebook Login)
+- ✅ Everything Instagram Login has, plus `get_account_pages`
+- ✅ Hashtag tools when Public Content Access is approved: `search_hashtag`, `get_hashtag_recent_media`, `get_hashtag_top_media`
+- ✅ Token tools: `exchange_access_token`, `debug_access_token` (`refresh_access_token` is Instagram Login–only)
 
 ### Refresh long-lived Instagram Login tokens
 
@@ -97,10 +102,13 @@ curl "https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_tok
 3. Click **"Generate Access Token"**
 4. Select permissions:
    - `pages_show_list`
+   - `pages_read_engagement`
    - `instagram_basic`
    - `instagram_content_publish`
    - `instagram_manage_insights`
+   - `instagram_manage_comments`
 5. Copy the generated token
+6. For hashtag search / recent / top media, request App Review feature **Instagram Public Content Access**
 
 #### 5. Get Instagram Business Account ID (30 seconds)
 1. In Graph API Explorer, make GET request to: `/me/accounts`
@@ -208,6 +216,14 @@ See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often requir
 - [Instagram Login get started](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started)
 - [Facebook Login Instagram API](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login)
 - [Access Token Debugger](https://developers.facebook.com/tools/debug/accesstoken)
+
+## 🚚 MCP transports
+
+- Default: `MCP_TRANSPORT=stdio` (Claude Desktop / local agents)
+- Optional: `MCP_TRANSPORT=streamable_http` → `http://127.0.0.1:8000/mcp` by default
+- Non-loopback binds need `MCP_HTTP_ALLOW_REMOTE=true` and a reverse proxy with auth
+
+See `env.example` and the Transports section in [README.md](README.md).
 
 ## 🆘 Need Help?
 

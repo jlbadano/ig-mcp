@@ -66,20 +66,22 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`, `instagram_manage_comments`
 - `pages_show_list`, `pages_read_engagement`, related Page permissions as needed
 
-**Facebook Login** — Advanced Access (App Review):
-- `instagram_manage_messages` — Direct Messaging
+**Facebook Login** — App Review features:
+- `instagram_manage_messages` — Direct Messaging (often Advanced Access)
+- **Instagram Public Content Access** — hashtag search / recent / top media
 
 **Instagram Login** scopes:
 - `instagram_business_basic`, `instagram_business_content_publish`
 - `instagram_business_manage_comments`, `instagram_business_manage_messages`
+- Note: hashtag Graph edges are **not** available on Instagram Login (Meta platform limit)
 
 > ⚠️ **Instagram DM Features**: Messaging often needs Advanced Access for accounts you do not own/manage. See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md).
 
 ## 🔑 How to Get Instagram API Credentials
 
-> 📖 **Quick Start**: See [AUTHENTICATION_GUIDE.md](AUTHENTICATION_GUIDE.md) for a 5-minute setup guide!
+> 📖 **Quick Start**: See [AUTHENTICATION_GUIDE.md](AUTHENTICATION_GUIDE.md) for both auth modes (Facebook Login **and** Instagram Login without a Page).
 
-This section provides a step-by-step guide to obtain the necessary credentials for the Instagram MCP server.
+The walkthrough below is the classic **Facebook Login / Page-linked** path. For **Instagram Login** (no Page), use Path A in the authentication guide instead — do **not** use the deprecated Instagram Basic Display product.
 
 ### Step 1: Set Up Instagram Business Account
 
@@ -87,12 +89,13 @@ This section provides a step-by-step guide to obtain the necessary credentials f
    - Open Instagram app → Settings → Account → Switch to Professional Account
    - Choose "Business" → Select a category → Complete setup
 
-2. **Connect to Facebook Page**:
+2. **Connect to Facebook Page** (Facebook Login mode only):
    - Go to Instagram Settings → Account → Linked Accounts → Facebook
    - Connect to an existing Facebook Page or create a new one
    - **Important**: The Facebook Page must be owned by you
+   - Skip this if you use `INSTAGRAM_AUTH_MODE=instagram_login`
 
-### Step 2: Create Facebook App
+### Step 2: Create Meta / Facebook App
 
 1. **Go to Facebook Developers**:
    - Visit [developers.facebook.com](https://developers.facebook.com)
@@ -105,14 +108,14 @@ This section provides a step-by-step guide to obtain the necessary credentials f
      - **App Contact Email**: Your email address
    - Click "Create App"
 
-3. **Add Instagram Basic Display Product**:
+3. **Add Instagram Graph API** (Facebook Login path):
    - In your app dashboard, click "Add Product"
-   - Find "Instagram Basic Display" → Click "Set Up"
+   - Find **Instagram Graph API** → Click "Set Up"
+   - Do **not** rely on the legacy Instagram Basic Display product
 
-4. **Configure Instagram Basic Display**:
-   - Go to Instagram Basic Display → Basic Display
-   - Click "Create New App" in the Instagram App section
-   - Accept the terms and create the app
+4. **Instagram Login path (alternative)**:
+   - Use **Instagram → API setup with Instagram business login** on a Business-type app
+   - Details: [AUTHENTICATION_GUIDE.md](AUTHENTICATION_GUIDE.md) Path A
 
 ### Step 3: Get App Credentials
 
@@ -210,6 +213,12 @@ INSTAGRAM_API_VERSION=v19.0
 RATE_LIMIT_REQUESTS_PER_HOUR=200
 CACHE_ENABLED=true
 LOG_LEVEL=INFO
+
+# Optional: MCP transport (default stdio)
+# MCP_TRANSPORT=streamable_http
+# MCP_HTTP_HOST=127.0.0.1
+# MCP_HTTP_PORT=8000
+# MCP_HTTP_PATH=/mcp
 ```
 
 ### Step 8: Test Your Setup
@@ -243,39 +252,31 @@ print(response.json())
 
 ### 🔄 Token Refresh Strategy
 
-Long-lived tokens expire after 60 days. Implement automatic refresh:
+Long-lived tokens expire after ~60 days. Prefer the MCP tools:
 
-```python
-# Check token validity
-def check_token_validity(access_token):
-    url = f"https://graph.facebook.com/v19.0/me?access_token={access_token}"
-    response = requests.get(url)
-    return response.status_code == 200
+- `validate_access_token` / `debug_access_token` — check validity (and scopes/expiry when app id+secret are set)
+- `exchange_access_token` — short-lived → long-lived (both auth modes; needs app secret)
+- `refresh_access_token` — Instagram Login only (`ig_refresh_token`; token must be ≥24h old)
 
-# Refresh token before expiration
-def refresh_long_lived_token(access_token, app_id, app_secret):
-    url = f"https://graph.facebook.com/v19.0/oauth/access_token"
-    params = {
-        'grant_type': 'fb_exchange_token',
-        'client_id': app_id,
-        'client_secret': app_secret,
-        'fb_exchange_token': access_token
-    }
-    response = requests.get(url, params=params)
-    return response.json().get('access_token')
+Tools can apply the new token **in memory** for the running process; persist `INSTAGRAM_ACCESS_TOKEN` yourself (`.env` / secret store).
+
+Facebook Login curl fallback:
+
+```bash
+curl -X GET "https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_exchange_token&client_id={app_id}&client_secret={app_secret}&fb_exchange_token={short_lived_token}"
 ```
 
 ### 📋 Troubleshooting Common Issues
 
 **Error: "Invalid OAuth access token"**
-- Check if token has expired
-- Verify token has required permissions
-- Ensure Instagram account is connected to Facebook Page
+- Check if token has expired; try `exchange_access_token` / `refresh_access_token`
+- Verify token has required permissions (`debug_access_token`)
+- Facebook Login: ensure Instagram is linked to a Page when using that mode
 
 **Error: "Instagram account not found"**
-- Verify Instagram Business Account ID is correct
-- Check if Instagram account is properly linked to Facebook Page
-- Ensure account is a Business account, not Personal
+- Facebook Login: verify `INSTAGRAM_BUSINESS_ACCOUNT_ID` and Page link
+- Instagram Login: verify `INSTAGRAM_USER_ID` from `/me?fields=user_id` (or let ig-mcp auto-resolve)
+- Ensure account is Business/Creator, not Personal
 
 **Error: "Insufficient permissions"**
 - Review required permissions in Facebook App
@@ -314,15 +315,23 @@ cp .env.example .env
 ## Configuration
 
 ### Environment Variables (.env)
+
+Copy [`env.example`](env.example) for the full list. Minimum:
+
 ```env
+INSTAGRAM_AUTH_MODE=facebook_login
 INSTAGRAM_ACCESS_TOKEN=your_long_lived_access_token
 FACEBOOK_APP_ID=your_facebook_app_id
 FACEBOOK_APP_SECRET=your_facebook_app_secret
 INSTAGRAM_BUSINESS_ACCOUNT_ID=your_instagram_business_account_id
+# Instagram Login alternative:
+# INSTAGRAM_AUTH_MODE=instagram_login
+# INSTAGRAM_USER_ID=your_ig_user_id
+# Optional HTTP: MCP_TRANSPORT=streamable_http
 ```
 
 ### MCP Client Configuration
-Add this to your MCP client configuration (e.g., Claude Desktop):
+Add this to your MCP client configuration (e.g., Claude Desktop). See also [`config/mcp_client_config.json`](config/mcp_client_config.json):
 
 ```json
 {
@@ -331,7 +340,11 @@ Add this to your MCP client configuration (e.g., Claude Desktop):
       "command": "python",
       "args": ["/path/to/ig-mcp/src/instagram_mcp_server.py"],
       "env": {
-        "INSTAGRAM_ACCESS_TOKEN": "your_access_token"
+        "INSTAGRAM_AUTH_MODE": "facebook_login",
+        "INSTAGRAM_ACCESS_TOKEN": "your_access_token",
+        "FACEBOOK_APP_ID": "your_app_id",
+        "FACEBOOK_APP_SECRET": "your_app_secret",
+        "INSTAGRAM_BUSINESS_ACCOUNT_ID": "your_ig_business_account_id"
       }
     }
   }
