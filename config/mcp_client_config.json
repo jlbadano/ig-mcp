@@ -6,6 +6,7 @@
         "/path/to/ig-mcp/src/instagram_mcp_server.py"
       ],
       "env": {
+        "INSTAGRAM_AUTH_MODE": "facebook_login",
         "INSTAGRAM_ACCESS_TOKEN": "your_long_lived_access_token",
         "FACEBOOK_APP_ID": "your_facebook_app_id",
         "FACEBOOK_APP_SECRET": "your_facebook_app_secret",
@@ -14,4 +15,4 @@
       }
     }
   }
-} 
+}

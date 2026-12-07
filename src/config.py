@@ -2,11 +2,23 @@
 Configuration management for Instagram MCP Server.
 """
 
+from enum import Enum
 from pathlib import Path
 from typing import List, Optional
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
+
+
+class InstagramAuthMode(str, Enum):
+    """Supported Instagram Platform authentication modes."""
+
+    FACEBOOK_LOGIN = "facebook_login"
+    INSTAGRAM_LOGIN = "instagram_login"
+
+
+FACEBOOK_GRAPH_HOST = "https://graph.facebook.com"
+INSTAGRAM_GRAPH_HOST = "https://graph.instagram.com"
 
 
 class InstagramMCPSettings(BaseSettings):
@@ -16,18 +28,47 @@ class InstagramMCPSettings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", case_sensitive=False
     )
 
+    # Auth mode: facebook_login (Page-linked) or instagram_login (no Page)
+    # Meta allows only one login type per Meta app — pick one app configuration.
+    instagram_auth_mode: InstagramAuthMode = Field(
+        InstagramAuthMode.FACEBOOK_LOGIN,
+        description=(
+            "Authentication mode: facebook_login (Page-linked Graph API) or "
+            "instagram_login (Business Login for Instagram, no Page required)"
+        ),
+    )
+
     # Instagram API Configuration
     instagram_access_token: str = Field(..., description="Instagram access token")
-    facebook_app_id: str = Field(..., description="Facebook app ID")
-    facebook_app_secret: str = Field(..., description="Facebook app secret")
+    facebook_app_id: Optional[str] = Field(
+        None, description="Facebook/Meta app ID (required for facebook_login)"
+    )
+    facebook_app_secret: Optional[str] = Field(
+        None, description="Facebook/Meta app secret (required for facebook_login)"
+    )
     instagram_business_account_id: Optional[str] = Field(
-        None, description="Instagram business account ID"
+        None,
+        description=(
+            "Instagram professional account ID (Page-linked IG user id for "
+            "facebook_login; also accepted as account id for instagram_login)"
+        ),
+    )
+    instagram_user_id: Optional[str] = Field(
+        None,
+        description=(
+            "Instagram professional account user id for instagram_login "
+            "(from GET /me?fields=user_id). Alias of business account id."
+        ),
     )
 
     # API Configuration
     instagram_api_version: str = Field("v19.0", description="Instagram API version")
-    instagram_api_base_url: str = Field(
-        "https://graph.facebook.com", description="Instagram API base URL"
+    instagram_api_base_url: Optional[str] = Field(
+        None,
+        description=(
+            "Instagram API base URL. Defaults to graph.facebook.com for "
+            "facebook_login and graph.instagram.com for instagram_login."
+        ),
     )
 
     # Rate Limiting Configuration
@@ -88,6 +129,21 @@ class InstagramMCPSettings(BaseSettings):
     webhook_secret: Optional[str] = Field(None, description="Webhook secret")
     webhook_url: Optional[str] = Field(None, description="Webhook URL")
 
+    @field_validator("instagram_auth_mode", mode="before")
+    @classmethod
+    def normalize_auth_mode(cls, v):
+        """Normalize auth mode from env strings."""
+        if isinstance(v, str):
+            normalized = v.strip().lower().replace("-", "_")
+            aliases = {
+                "facebook": InstagramAuthMode.FACEBOOK_LOGIN.value,
+                "fb": InstagramAuthMode.FACEBOOK_LOGIN.value,
+                "instagram": InstagramAuthMode.INSTAGRAM_LOGIN.value,
+                "ig": InstagramAuthMode.INSTAGRAM_LOGIN.value,
+            }
+            return aliases.get(normalized, normalized)
+        return v
+
     @field_validator("allowed_image_formats", "allowed_video_formats", mode="before")
     @classmethod
     def parse_list_from_string(cls, v):
@@ -122,10 +178,58 @@ class InstagramMCPSettings(BaseSettings):
             raise ValueError("API version must start with 'v' (e.g., 'v19.0')")
         return v
 
+    @model_validator(mode="after")
+    def validate_auth_mode_requirements(self):
+        """Enforce credentials and default API host per auth mode."""
+        if self.instagram_auth_mode == InstagramAuthMode.FACEBOOK_LOGIN:
+            missing = []
+            if not self.facebook_app_id:
+                missing.append("FACEBOOK_APP_ID")
+            if not self.facebook_app_secret:
+                missing.append("FACEBOOK_APP_SECRET")
+            if missing:
+                raise ValueError(
+                    "facebook_login requires "
+                    + ", ".join(missing)
+                    + ". Set INSTAGRAM_AUTH_MODE=instagram_login to use Instagram "
+                    "Login without Facebook app credentials."
+                )
+            if not self.instagram_api_base_url:
+                self.instagram_api_base_url = FACEBOOK_GRAPH_HOST
+        else:
+            # Instagram Login: Page linking not required; app id/secret optional
+            # unless token exchange tools are used later.
+            if not self.instagram_api_base_url:
+                self.instagram_api_base_url = INSTAGRAM_GRAPH_HOST
+            # Prefer explicit user id into the shared account id slot when only
+            # INSTAGRAM_USER_ID is set.
+            if not self.instagram_business_account_id and self.instagram_user_id:
+                self.instagram_business_account_id = self.instagram_user_id
+
+        return self
+
+    @property
+    def is_instagram_login(self) -> bool:
+        """Return True when using Instagram API with Instagram Login."""
+        return self.instagram_auth_mode == InstagramAuthMode.INSTAGRAM_LOGIN
+
+    @property
+    def is_facebook_login(self) -> bool:
+        """Return True when using Instagram API with Facebook Login."""
+        return self.instagram_auth_mode == InstagramAuthMode.FACEBOOK_LOGIN
+
+    @property
+    def configured_account_id(self) -> Optional[str]:
+        """Return the configured Instagram professional account id, if any."""
+        return self.instagram_business_account_id or self.instagram_user_id
+
     @property
     def instagram_api_url(self) -> str:
         """Get the full Instagram API URL."""
-        return f"{self.instagram_api_base_url}/{self.instagram_api_version}"
+        base = self.instagram_api_base_url or (
+            INSTAGRAM_GRAPH_HOST if self.is_instagram_login else FACEBOOK_GRAPH_HOST
+        )
+        return f"{base}/{self.instagram_api_version}"
 
     @property
     def log_file_path(self) -> Optional[Path]:

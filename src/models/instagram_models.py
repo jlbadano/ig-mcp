@@ -2,11 +2,25 @@
 Pydantic models for Instagram API data structures.
 """
 
+import re
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+
+# Meta Graph timestamps often use "+0000" / "+HHMM"; Python 3.10 fromisoformat
+# only accepts "+00:00". Normalize before parsing.
+_GRAPH_TZ_OFFSET_RE = re.compile(r"([+-]\d{2})(\d{2})$")
+
+
+def parse_graph_datetime(value: Union[str, datetime]) -> datetime:
+    """Parse a Graph API datetime string for Python 3.10+ compatibility."""
+    if isinstance(value, datetime):
+        return value
+    normalized = value.replace("Z", "+00:00")
+    normalized = _GRAPH_TZ_OFFSET_RE.sub(r"\1:\2", normalized)
+    return datetime.fromisoformat(normalized)
 
 
 class MediaType(str, Enum):
@@ -146,7 +160,7 @@ class InstagramMedia(BaseModel):
     def parse_timestamp(cls, v):
         """Parse timestamp from ISO string."""
         if isinstance(v, str):
-            return datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return parse_graph_datetime(v)
         return v
 
 
@@ -300,7 +314,7 @@ class InstagramMessage(BaseModel):
     def parse_created_time(cls, v):
         """Parse timestamp from ISO string."""
         if isinstance(v, str):
-            return datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return parse_graph_datetime(v)
         return v
 
 
@@ -318,7 +332,7 @@ class InstagramConversation(BaseModel):
     def parse_updated_time(cls, v):
         """Parse timestamp from ISO string."""
         if isinstance(v, str):
-            return datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return parse_graph_datetime(v)
         return v
 
 

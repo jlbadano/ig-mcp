@@ -7,15 +7,21 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 
 ## Features
 
+### 🔐 Auth modes (hybrid)
+- **Facebook Login** (default): Page-linked Instagram Business API on `graph.facebook.com`
+- **Instagram Login**: No Facebook Page required; `graph.instagram.com` + `instagram_business_*` scopes  
+  Set `INSTAGRAM_AUTH_MODE=instagram_login`. See [AUTHENTICATION_GUIDE.md](AUTHENTICATION_GUIDE.md).
+
 ### 🔧 Tools (Model-controlled)
 - **Get Profile Info**: Retrieve Instagram business profile details
 - **Get Media Posts**: Fetch recent posts from an Instagram account
 - **Get Media Insights**: Retrieve engagement metrics for specific posts
 - **Publish Media**: Upload and publish images/videos to Instagram
-- **Get Account Pages**: List Facebook pages connected to the account
-- **Get Conversations**: List Instagram DM conversations (requires Advanced Access)
-- **Get Conversation Messages**: Read messages from specific conversations (requires Advanced Access)
-- **Send DM**: Reply to Instagram direct messages (requires Advanced Access)
+- **Get Account Pages**: List Facebook pages connected to the account (Facebook Login only)
+- **Get Conversations**: List Instagram DM conversations (requires messaging permission / often Advanced Access)
+- **Get Conversation Messages**: Read messages from specific conversations
+- **Send DM**: Reply to Instagram direct messages
+- **Validate Access Token**: Check token validity and report auth mode
 
 ### 📊 Resources (Application-controlled)
 - **Profile Data**: Access to profile information including follower counts, bio, etc.
@@ -29,28 +35,28 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 
 ## Prerequisites
 
-1. **Instagram Business Account**: Must be connected to a Facebook Page
-2. **Facebook Developer Account**: Required for API access
-3. **Access Token**: Long-lived access token with appropriate permissions
+1. **Instagram professional account** (Business or Creator)
+2. **Meta Developer app** (Business type)
+3. **Access token** for your chosen auth mode (see below)
 4. **Python 3.10+**: For running the MCP server (required by MCP dependencies)
+
+**Facebook Login** additionally needs a Facebook Page linked to Instagram.  
+**Instagram Login** does **not** require a Page.
 
 ### Required Instagram API Permissions
 
-**Standard Access** (available immediately):
-- `instagram_basic`
-- `instagram_content_publish`
-- `instagram_manage_insights`
-- `instagram_manage_comments`
-- `pages_show_list`
-- `pages_read_engagement`
-- `pages_manage_metadata`
-- `pages_read_user_content`
-- `business_management`
+**Facebook Login** — Standard Access (typical):
+- `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights`, `instagram_manage_comments`
+- `pages_show_list`, `pages_read_engagement`, related Page permissions as needed
 
-**Advanced Access** (requires Meta App Review):
-- `instagram_manage_messages` - Required for Direct Messaging features
+**Facebook Login** — Advanced Access (App Review):
+- `instagram_manage_messages` — Direct Messaging
 
-> ⚠️ **Instagram DM Features**: Reading and sending Instagram direct messages requires Advanced Access approval from Meta. See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md) for the App Review process.
+**Instagram Login** scopes:
+- `instagram_business_basic`, `instagram_business_content_publish`
+- `instagram_business_manage_comments`, `instagram_business_manage_messages`
+
+> ⚠️ **Instagram DM Features**: Messaging often needs Advanced Access for accounts you do not own/manage. See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md).
 
 ## 🔑 How to Get Instagram API Credentials
 
@@ -165,15 +171,22 @@ curl -X GET "https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_e
 Create a `.env` file in your project root:
 
 ```env
-# Facebook App Credentials
+# Auth mode: facebook_login (default) or instagram_login
+INSTAGRAM_AUTH_MODE=facebook_login
+
+# Facebook App Credentials (required for facebook_login)
 FACEBOOK_APP_ID=your_app_id_here
 FACEBOOK_APP_SECRET=your_app_secret_here
 
 # Instagram Access Token (long-lived)
 INSTAGRAM_ACCESS_TOKEN=your_long_lived_access_token_here
 
-# Instagram Business Account ID
+# Facebook Login: Page-linked Instagram Business Account ID
 INSTAGRAM_BUSINESS_ACCOUNT_ID=your_instagram_business_account_id_here
+
+# Instagram Login alternative (no Page):
+# INSTAGRAM_AUTH_MODE=instagram_login
+# INSTAGRAM_USER_ID=your_ig_user_id_from_me_endpoint
 
 # Optional: API Configuration
 INSTAGRAM_API_VERSION=v19.0
