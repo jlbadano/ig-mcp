@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -1056,8 +1057,10 @@ class TestTokenTools:
         assert instagram_client.access_token == "long_lived_fb"
         url = instagram_client._oauth_get.call_args.args[0]
         params = instagram_client._oauth_get.call_args.args[1]
-        assert "graph.facebook.com" in url
-        assert "oauth/access_token" in url
+        parsed = urlparse(url)
+        assert parsed.scheme == "https"
+        assert parsed.hostname == "graph.facebook.com"
+        assert parsed.path.endswith("/oauth/access_token")
         assert params["grant_type"] == "fb_exchange_token"
         assert params["fb_exchange_token"] == "short"
 
@@ -1132,8 +1135,10 @@ class TestTokenTools:
         assert result.valid is True
         assert result.scopes == ["instagram_basic"]
         assert result.user_id == "user_1"
-        url = instagram_client._oauth_get.call_args.args[0]
-        assert "debug_token" in url
+        parsed = urlparse(instagram_client._oauth_get.call_args.args[0])
+        assert parsed.scheme == "https"
+        assert parsed.hostname == "graph.facebook.com"
+        assert parsed.path.endswith("/debug_token")
 
     @pytest.mark.asyncio
     async def test_debug_access_token_fallback_without_secret(
