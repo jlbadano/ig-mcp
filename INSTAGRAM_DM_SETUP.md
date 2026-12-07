@@ -7,7 +7,14 @@ Instagram Direct Messaging (DM) features in this MCP server allow you to:
 - **Read messages**: View messages within specific conversations
 - **Send messages**: Reply to DMs (within 24-hour window)
 
-**⚠️ IMPORTANT**: These features require **Advanced Access** from Meta for the `instagram_manage_messages` permission. This is NOT available by default and requires Meta's App Review approval.
+### Auth mode differences
+
+| Mode | Host | Conversations | Send | Permission |
+| --- | --- | --- | --- | --- |
+| `facebook_login` | `graph.facebook.com` | `/{page-id}/conversations` | `/me/messages` | `instagram_manage_messages` |
+| `instagram_login` | `graph.instagram.com` | `/me/conversations` (no Page) | `/{ig-user-id}/messages` | `instagram_business_manage_messages` |
+
+**⚠️ IMPORTANT**: For accounts you do not own/manage, Meta typically requires **Advanced Access** / App Review for messaging permissions. Self-owned accounts on Standard Access may work in Development mode with testers.
 
 ## Current Status
 

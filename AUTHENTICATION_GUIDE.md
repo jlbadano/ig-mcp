@@ -1,6 +1,68 @@
 # Instagram API Authentication - Quick Reference Guide
 
-## 🚀 Quick Start (5 Minutes)
+ig-mcp supports **two official Meta auth modes**. Pick one Meta app configuration — Meta does **not** allow Facebook Login and Instagram Login on the same app.
+
+| Mode | Env | Host | Facebook Page | Best for |
+| --- | --- | --- | --- | --- |
+| **Facebook Login** (default) | `INSTAGRAM_AUTH_MODE=facebook_login` | `graph.facebook.com` | Required | Existing Page-linked Business setups; hashtags / Page tools later |
+| **Instagram Login** | `INSTAGRAM_AUTH_MODE=instagram_login` | `graph.instagram.com` | **Not** required | Creators/Businesses without a Page ([issue #32](https://github.com/jlbadano/ig-mcp/issues/32)) |
+
+Both require an Instagram **professional** account (Business or Creator). Personal accounts are not supported. Scraping / unofficial APIs are out of scope.
+
+---
+
+## Path A — Instagram Login (no Page) ✨
+
+Official docs: [Get started](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started) · [Business Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login)
+
+### Prerequisites
+- [ ] Instagram Business or Creator account
+- [ ] Meta Developer account + **Business** type app
+- [ ] App product: **Instagram → API setup with Instagram business login**
+
+### Steps
+1. Create a Business Meta app at [developers.facebook.com](https://developers.facebook.com).
+2. Open **Instagram → API setup with Instagram business login**.
+3. Under **Generate access tokens**, add your Instagram account and copy the **long-lived (~60 day)** token → `INSTAGRAM_ACCESS_TOKEN`.
+4. Resolve your user id:
+   ```bash
+   curl "https://graph.instagram.com/v19.0/me?fields=user_id,username&access_token=YOUR_TOKEN"
+   ```
+   Use `user_id` as `INSTAGRAM_USER_ID` (optional — ig-mcp can auto-resolve via `/me`).
+5. Configure permissions in the Instagram product settings:
+   - `instagram_business_basic`
+   - `instagram_business_content_publish`
+   - `instagram_business_manage_comments` (later tools)
+   - `instagram_business_manage_messages` (DMs)
+
+### `.env` for Instagram Login
+
+```env
+INSTAGRAM_AUTH_MODE=instagram_login
+INSTAGRAM_ACCESS_TOKEN=your_long_lived_token
+INSTAGRAM_USER_ID=your_ig_user_id
+# Optional until token exchange tools need them:
+# FACEBOOK_APP_ID=...
+# FACEBOOK_APP_SECRET=...
+```
+
+### Feature notes (Instagram Login)
+- ✅ Profile, media, publish, insights, DMs (with messaging permission)
+- ❌ Facebook Page discovery (`get_account_pages`)
+- ❌ Hashtag search / product tagging / partnership ads (Meta platform limits)
+- Messaging host is `graph.instagram.com` (`me/conversations`, `/{ig-user-id}/messages`)
+
+### Refresh long-lived Instagram Login tokens
+
+```bash
+curl "https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=LONG_LIVED_TOKEN"
+```
+
+(Token must be at least 24h old. First-class MCP refresh tools are planned.)
+
+---
+
+## Path B — Facebook Login (Page-linked)
 
 ### Prerequisites Checklist
 - [ ] Instagram Business Account (not Personal)
@@ -16,10 +78,10 @@
 4. Enter your email address
 5. Click **"Create App"**
 
-#### 2. Add Instagram Products (1 minute)
+#### 2. Add Instagram Graph API (1 minute)
 1. In app dashboard, click **"Add Product"**
 2. Find **"Instagram Graph API"** → Click **"Set Up"**
-3. Find **"Instagram Basic Display"** → Click **"Set Up"**
+3. Do **not** rely on the legacy Instagram Basic Display product
 
 #### 3. Get Your Credentials (1 minute)
 1. Go to **Settings** → **Basic**
@@ -44,119 +106,98 @@
 4. Make GET request to: `/{page-id}?fields=instagram_business_account`
 5. Copy the Instagram Business Account ID
 
-## 🔧 Environment Setup
-
-Create `.env` file in your project root:
+### `.env` for Facebook Login
 
 ```env
-# Required Credentials
+INSTAGRAM_AUTH_MODE=facebook_login
 FACEBOOK_APP_ID=your_app_id_here
 FACEBOOK_APP_SECRET=your_app_secret_here
 INSTAGRAM_ACCESS_TOKEN=your_access_token_here
 INSTAGRAM_BUSINESS_ACCOUNT_ID=your_instagram_account_id_here
 
-# Optional Configuration
 INSTAGRAM_API_VERSION=v19.0
 RATE_LIMIT_REQUESTS_PER_HOUR=200
 CACHE_ENABLED=true
 LOG_LEVEL=INFO
 ```
 
+---
+
 ## ✅ Test Your Setup
 
-Run the setup script:
 ```bash
 python scripts/setup.py
 ```
 
-Or test manually:
-```python
-import requests
-import os
+Or call the MCP tool `validate_access_token` — it returns `auth_mode` and validity.
 
-# Test API connection
-access_token = "YOUR_ACCESS_TOKEN"
-response = requests.get(f'https://graph.facebook.com/v19.0/me?access_token={access_token}')
-print(response.json())
+Manual Instagram Login check:
+
+```bash
+curl "https://graph.instagram.com/v19.0/me?fields=user_id,username&access_token=YOUR_TOKEN"
 ```
+
+Manual Facebook Login check:
+
+```bash
+curl "https://graph.facebook.com/v19.0/me?fields=id&access_token=YOUR_TOKEN"
+```
+
+---
 
 ## 🚨 Common Issues & Solutions
 
 ### Issue: "Invalid OAuth access token"
-**Solution:**
-- Check if token expired (short-lived tokens expire in 1 hour)
-- Generate long-lived token (60 days):
+**Facebook Login:** exchange for a long-lived token:
 ```bash
 curl "https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_exchange_token&client_id=YOUR_APP_ID&client_secret=YOUR_APP_SECRET&fb_exchange_token=YOUR_SHORT_TOKEN"
 ```
+**Instagram Login:** regenerate from App Dashboard or refresh with `ig_refresh_token` (above).
 
 ### Issue: "Instagram account not found"
-**Solution:**
-- Ensure Instagram account is Business (not Personal)
-- Verify Instagram is connected to Facebook Page
-- Check Instagram Business Account ID is correct
+- Ensure the account is Business/Creator (not Personal)
+- Facebook Login: verify Page link and `INSTAGRAM_BUSINESS_ACCOUNT_ID`
+- Instagram Login: verify `INSTAGRAM_USER_ID` from `/me?fields=user_id`
 
-### Issue: "Insufficient permissions"
-**Solution:**
-- Re-generate token with all required permissions
-- Check app is in correct mode (Development vs Live)
-- Verify permissions in Facebook App settings
+### Issue: "get_account_pages requires facebook_login"
+You are in Instagram Login mode. Page discovery is intentionaly unavailable — use `get_profile_info`.
 
-### Issue: App in Development Mode
-**Solution:**
-- For testing: Development mode is fine
-- For production: Submit app for review to go Live
-- Add test users in App Roles for development
+### Issue: Insufficient messaging permissions
+See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often required for accounts you do not own.
 
-## 🔄 Token Management
+---
 
-### Long-Lived Tokens
-- Short-lived: 1 hour expiration
-- Long-lived: 60 days expiration
-- Always use long-lived for production
+## 📋 Permissions
 
-### Token Refresh
-```python
-def refresh_token(current_token, app_id, app_secret):
-    url = "https://graph.facebook.com/v19.0/oauth/access_token"
-    params = {
-        'grant_type': 'fb_exchange_token',
-        'client_id': app_id,
-        'client_secret': app_secret,
-        'fb_exchange_token': current_token
-    }
-    response = requests.get(url, params=params)
-    return response.json().get('access_token')
-```
-
-## 📋 Required Permissions Explained
-
+### Facebook Login
 | Permission | Purpose |
 |------------|---------|
 | `instagram_basic` | Read basic profile info, media |
 | `instagram_content_publish` | Upload and publish content |
 | `instagram_manage_insights` | Access analytics and insights |
 | `pages_show_list` | List connected Facebook pages |
-| `pages_read_engagement` | Read page engagement metrics |
+| `instagram_manage_messages` | DMs (often Advanced Access) |
+
+### Instagram Login
+| Permission | Purpose |
+|------------|---------|
+| `instagram_business_basic` | Profile + media |
+| `instagram_business_content_publish` | Publishing |
+| `instagram_business_manage_comments` | Comment moderation |
+| `instagram_business_manage_messages` | DMs |
+
+---
 
 ## 🔗 Useful Links
 
-- [Facebook Developers](https://developers.facebook.com)
-- [Graph API Explorer](https://developers.facebook.com/tools/explorer)
-- [Instagram Graph API Docs](https://developers.facebook.com/docs/instagram-api)
+- [Instagram Platform overview](https://developers.facebook.com/documentation/instagram-platform/overview)
+- [Instagram Login get started](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started)
+- [Facebook Login Instagram API](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-facebook-login)
 - [Access Token Debugger](https://developers.facebook.com/tools/debug/accesstoken)
-
-## 💡 Pro Tips
-
-1. **Save your credentials securely** - Use environment variables
-2. **Test with Graph API Explorer** - Validate permissions before coding
-3. **Monitor token expiration** - Set up automatic refresh
-4. **Use Development mode** - For testing and development
-5. **Read the docs** - Instagram API has specific requirements
 
 ## 🆘 Need Help?
 
 1. Check the [troubleshooting section](README.md#troubleshooting) in README
-2. Use Facebook's [Access Token Debugger](https://developers.facebook.com/tools/debug/accesstoken)
+2. Run `validate_access_token` and confirm `auth_mode`
 3. Review Instagram API [error codes](https://developers.facebook.com/docs/instagram-api/reference/error-codes)
-4. Run the setup script: `python scripts/setup.py` 
+4. Run the setup script: `python scripts/setup.py`

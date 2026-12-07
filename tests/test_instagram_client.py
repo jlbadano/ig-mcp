@@ -15,11 +15,22 @@ from PIL import Image
 # Mock the settings before importing the client
 @pytest.fixture(autouse=True)
 def mock_settings():
-    """Mock settings for all tests."""
+    """Mock settings for all tests (Facebook Login defaults)."""
+    from src.config import InstagramAuthMode
+
     settings = MagicMock()
     settings.instagram_api_url = "https://graph.facebook.com/v19.0"
+    settings.instagram_api_base_url = "https://graph.facebook.com"
     settings.instagram_access_token = "test_token"
     settings.instagram_business_account_id = "test_account_id"
+    settings.instagram_user_id = None
+    settings.configured_account_id = "test_account_id"
+    settings.facebook_app_id = "test_app_id"
+    settings.facebook_app_secret = "test_app_secret"
+    settings.instagram_auth_mode = InstagramAuthMode.FACEBOOK_LOGIN
+    settings.is_facebook_login = True
+    settings.is_instagram_login = False
+    settings.instagram_api_version = "v19.0"
     settings.rate_limit_requests_per_hour = 200
     settings.cache_enabled = True
     settings.cache_ttl_seconds = 300
@@ -28,6 +39,7 @@ def mock_settings():
         yield settings
 
 
+from src.config import InstagramAuthMode
 from src.instagram_client import InstagramAPIError, InstagramClient, RateLimitExceeded
 from src.models.instagram_models import (
     InsightMetric,
@@ -85,6 +97,10 @@ class TestInstagramClient:
     async def test_get_profile_info_no_account_id(self, instagram_client):
         """Test profile info retrieval without account ID configured."""
         instagram_client.settings.instagram_business_account_id = None
+        instagram_client.settings.instagram_user_id = None
+        instagram_client.settings.configured_account_id = None
+        instagram_client.settings.is_instagram_login = False
+        instagram_client.settings.is_facebook_login = True
 
         with pytest.raises(
             InstagramAPIError, match="Instagram business account ID not configured"
@@ -448,9 +464,11 @@ class TestInstagramClient:
         """Test successful access token validation."""
         instagram_client._make_request = AsyncMock(return_value={"id": "test_id"})
 
-        is_valid = await instagram_client.validate_access_token()
+        status = await instagram_client.validate_access_token()
 
-        assert is_valid is True
+        assert status["valid"] is True
+        assert status["auth_mode"] == InstagramAuthMode.FACEBOOK_LOGIN.value
+        assert status["id"] == "test_id"
         instagram_client._make_request.assert_called_once_with(
             "GET", "me", params={"fields": "id"}, use_cache=False
         )
@@ -462,9 +480,10 @@ class TestInstagramClient:
             side_effect=InstagramAPIError("Invalid token")
         )
 
-        is_valid = await instagram_client.validate_access_token()
+        status = await instagram_client.validate_access_token()
 
-        assert is_valid is False
+        assert status["valid"] is False
+        assert status["auth_mode"] == InstagramAuthMode.FACEBOOK_LOGIN.value
 
     @pytest.mark.asyncio
     async def test_rate_limit_exceeded(self, instagram_client):
@@ -609,3 +628,169 @@ class TestRateLimitExceeded:
 
         assert isinstance(error, InstagramAPIError)
         assert error.message == "Rate limit exceeded"
+
+
+class TestInstagramLoginMode:
+    """Tests for Instagram API with Instagram Login auth mode."""
+
+    @pytest.fixture
+    def ig_login_client(self, mock_settings):
+        """Client configured for Instagram Login."""
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+        mock_settings.instagram_api_url = "https://graph.instagram.com/v19.0"
+        mock_settings.instagram_api_base_url = "https://graph.instagram.com"
+        mock_settings.instagram_business_account_id = "ig_user_123"
+        mock_settings.instagram_user_id = "ig_user_123"
+        mock_settings.configured_account_id = "ig_user_123"
+        mock_settings.facebook_app_id = None
+        mock_settings.facebook_app_secret = None
+
+        with patch("src.instagram_client.httpx.AsyncClient"):
+            client = InstagramClient()
+            client.client = AsyncMock()
+            return client
+
+    @pytest.mark.asyncio
+    async def test_resolve_account_id_from_me(self, ig_login_client):
+        """Auto-resolve Instagram user id via /me when not configured."""
+        ig_login_client.settings.instagram_business_account_id = None
+        ig_login_client.settings.instagram_user_id = None
+        ig_login_client.settings.configured_account_id = None
+        ig_login_client._make_request = AsyncMock(
+            return_value={"user_id": "resolved_999", "username": "creator"}
+        )
+
+        resolved = await ig_login_client._resolve_account_id()
+
+        assert resolved == "resolved_999"
+        ig_login_client._make_request.assert_called_once_with(
+            "GET",
+            "me",
+            params={"fields": "user_id,username"},
+            use_cache=False,
+        )
+
+    @pytest.mark.asyncio
+    async def test_get_account_pages_blocked(self, ig_login_client):
+        """Page discovery is Facebook Login only."""
+        with pytest.raises(InstagramAPIError, match="facebook_login"):
+            await ig_login_client.get_account_pages()
+
+    @pytest.mark.asyncio
+    async def test_get_conversations_uses_instagram_host(self, ig_login_client):
+        """Instagram Login DMs use me/conversations without forcing FB host."""
+        ig_login_client._make_request = AsyncMock(
+            return_value={"data": [{"id": "conv_1", "updated_time": "2026-01-01T00:00:00+0000"}]}
+        )
+
+        conversations = await ig_login_client.get_conversations(limit=10)
+
+        assert len(conversations) == 1
+        assert conversations[0].id == "conv_1"
+        assert ig_login_client._make_request.call_args.args[0] == "GET"
+        assert ig_login_client._make_request.call_args.args[1] == "me/conversations"
+        assert ig_login_client._make_request.call_args.kwargs["use_facebook_api"] is False
+
+    @pytest.mark.asyncio
+    async def test_send_dm_uses_ig_user_messages(self, ig_login_client):
+        """Instagram Login send_dm posts to /{ig-user-id}/messages."""
+        from src.models.instagram_models import SendDMRequest
+
+        ig_login_client._make_request = AsyncMock(
+            return_value={"message_id": "mid_1", "recipient_id": "igsid_1"}
+        )
+
+        response = await ig_login_client.send_dm(
+            SendDMRequest(recipient_id="igsid_1", message="hello")
+        )
+
+        assert response.success is True
+        assert response.message_id == "mid_1"
+        assert ig_login_client._make_request.call_args.args[1] == "ig_user_123/messages"
+        assert ig_login_client._make_request.call_args.kwargs["use_facebook_api"] is False
+
+    @pytest.mark.asyncio
+    async def test_validate_access_token_instagram_login(self, ig_login_client):
+        """Token validation requests Instagram Login fields."""
+        ig_login_client._make_request = AsyncMock(
+            return_value={
+                "user_id": "ig_user_123",
+                "username": "creator",
+                "account_type": "Business",
+            }
+        )
+
+        status = await ig_login_client.validate_access_token()
+
+        assert status["valid"] is True
+        assert status["auth_mode"] == InstagramAuthMode.INSTAGRAM_LOGIN.value
+        assert status["user_id"] == "ig_user_123"
+        ig_login_client._make_request.assert_called_once_with(
+            "GET",
+            "me",
+            params={"fields": "user_id,username,account_type"},
+            use_cache=False,
+        )
+
+
+class TestAuthModeConfig:
+    """Tests for hybrid auth configuration."""
+
+    def test_facebook_login_requires_app_credentials(self, monkeypatch):
+        """facebook_login mode requires Facebook app id/secret."""
+        from src.config import InstagramMCPSettings
+
+        monkeypatch.setenv("INSTAGRAM_ACCESS_TOKEN", "token")
+        monkeypatch.setenv("INSTAGRAM_AUTH_MODE", "facebook_login")
+        monkeypatch.delenv("FACEBOOK_APP_ID", raising=False)
+        monkeypatch.delenv("FACEBOOK_APP_SECRET", raising=False)
+
+        with pytest.raises(Exception, match="FACEBOOK_APP_ID"):
+            InstagramMCPSettings(
+                _env_file=None,
+                instagram_access_token="token",
+                instagram_auth_mode="facebook_login",
+                facebook_app_id=None,
+                facebook_app_secret=None,
+            )
+
+    def test_instagram_login_defaults_host_without_facebook_creds(self, monkeypatch):
+        """instagram_login works without Facebook app credentials."""
+        from src.config import (
+            INSTAGRAM_GRAPH_HOST,
+            InstagramAuthMode,
+            InstagramMCPSettings,
+        )
+
+        settings = InstagramMCPSettings(
+            _env_file=None,
+            instagram_access_token="token",
+            instagram_auth_mode=InstagramAuthMode.INSTAGRAM_LOGIN,
+            instagram_user_id="12345",
+            facebook_app_id=None,
+            facebook_app_secret=None,
+            instagram_api_base_url=None,
+        )
+
+        assert settings.is_instagram_login is True
+        assert settings.instagram_api_base_url == INSTAGRAM_GRAPH_HOST
+        assert settings.configured_account_id == "12345"
+        assert settings.instagram_business_account_id == "12345"
+
+    def test_facebook_login_defaults_host(self):
+        """facebook_login defaults to graph.facebook.com."""
+        from src.config import FACEBOOK_GRAPH_HOST, InstagramMCPSettings
+
+        settings = InstagramMCPSettings(
+            _env_file=None,
+            instagram_access_token="token",
+            facebook_app_id="app",
+            facebook_app_secret="secret",
+            instagram_business_account_id="biz",
+            instagram_api_base_url=None,
+        )
+
+        assert settings.is_facebook_login is True
+        assert settings.instagram_api_base_url == FACEBOOK_GRAPH_HOST

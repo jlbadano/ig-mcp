@@ -192,7 +192,9 @@ class InstagramMCPServer:
                     name="get_account_pages",
                     description=(
                         "Get Facebook pages connected to the account and "
-                        "their Instagram business accounts"
+                        "their Instagram business accounts. "
+                        "Only available with INSTAGRAM_AUTH_MODE=facebook_login "
+                        "(Page-linked). Not supported for Instagram Login."
                     ),
                     inputSchema={"type": "object", "properties": {}},
                 ),
@@ -242,8 +244,8 @@ class InstagramMCPServer:
                 Tool(
                     name="validate_access_token",
                     description=(
-                        "Validate the Instagram API access token and "
-                        "check permissions"
+                        "Validate the Instagram API access token and return "
+                        "auth mode metadata (facebook_login vs instagram_login)"
                     ),
                     inputSchema={"type": "object", "properties": {}},
                 ),
@@ -251,8 +253,10 @@ class InstagramMCPServer:
                     name="get_conversations",
                     description=(
                         "Get Instagram DM conversations. "
-                        "Requires instagram_manage_messages permission. "
-                        "Lists all conversations for the connected Instagram account."
+                        "Facebook Login: requires instagram_manage_messages and a "
+                        "Page. Instagram Login: uses graph.instagram.com "
+                        "me/conversations with instagram_business_manage_messages "
+                        "(no Page)."
                     ),
                     inputSchema={
                         "type": "object",
@@ -260,8 +264,9 @@ class InstagramMCPServer:
                             "page_id": {
                                 "type": "string",
                                 "description": (
-                                    "Facebook page ID (optional, auto-detected from "
-                                    "connected pages if not provided)"
+                                    "Facebook page ID for facebook_login mode "
+                                    "(optional, auto-detected). Ignored for "
+                                    "instagram_login."
                                 ),
                             },
                             "limit": {
@@ -303,7 +308,10 @@ class InstagramMCPServer:
                     name="send_dm",
                     description=(
                         "Send Instagram direct message to a user. "
-                        "IMPORTANT: Requires instagram_manage_messages with Advanced Access from Meta. "
+                        "IMPORTANT: Requires messaging permission "
+                        "(instagram_manage_messages for Facebook Login, "
+                        "instagram_business_manage_messages for Instagram Login); "
+                        "Advanced Access often required for third-party accounts. "
                         "Can only reply within 24 hours of user's last message. "
                         "Recipient must have initiated conversation first."
                     ),
@@ -447,11 +455,11 @@ class InstagramMCPServer:
                     )
 
                 elif name == "validate_access_token":
-                    is_valid = await instagram_client.validate_access_token()
+                    token_status = await instagram_client.validate_access_token()
 
                     result = MCPToolResult(
                         success=True,
-                        data={"valid": is_valid},
+                        data=token_status,
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),

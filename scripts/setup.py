@@ -47,33 +47,56 @@ class InstagramSetup:
     def collect_credentials(self):
         """Collect Instagram API credentials from user."""
         console.print("\n[bold yellow]Step 1: Instagram API Credentials[/bold yellow]")
-        console.print("You'll need the following from your Facebook Developer account:")
-        console.print("• Facebook App ID")
-        console.print("• Facebook App Secret")
-        console.print("• Long-lived Instagram Access Token")
-        console.print("• Instagram Business Account ID (optional)")
-        
-        self.config["FACEBOOK_APP_ID"] = Prompt.ask(
-            "\nEnter your Facebook App ID",
-            password=False
+        console.print(
+            "Choose auth mode (Meta allows only one login type per Meta app):"
         )
-        
-        self.config["FACEBOOK_APP_SECRET"] = Prompt.ask(
-            "Enter your Facebook App Secret",
-            password=True
+        console.print("• facebook_login — Page-linked (graph.facebook.com)")
+        console.print("• instagram_login — no Facebook Page (graph.instagram.com)")
+
+        auth_mode = Prompt.ask(
+            "\nAuth mode",
+            choices=["facebook_login", "instagram_login"],
+            default="facebook_login",
         )
-        
+        self.config["INSTAGRAM_AUTH_MODE"] = auth_mode
+
         self.config["INSTAGRAM_ACCESS_TOKEN"] = Prompt.ask(
             "Enter your Instagram Access Token",
-            password=True
+            password=True,
         )
-        
-        account_id = Prompt.ask(
-            "Enter your Instagram Business Account ID (optional, press Enter to skip)",
-            default=""
-        )
-        if account_id:
-            self.config["INSTAGRAM_BUSINESS_ACCOUNT_ID"] = account_id
+
+        if auth_mode == "facebook_login":
+            console.print("You'll need Facebook App credentials and a Page-linked IG id.")
+            self.config["FACEBOOK_APP_ID"] = Prompt.ask(
+                "\nEnter your Facebook App ID",
+                password=False,
+            )
+            self.config["FACEBOOK_APP_SECRET"] = Prompt.ask(
+                "Enter your Facebook App Secret",
+                password=True,
+            )
+            account_id = Prompt.ask(
+                "Enter your Instagram Business Account ID (optional, press Enter to skip)",
+                default="",
+            )
+            if account_id:
+                self.config["INSTAGRAM_BUSINESS_ACCOUNT_ID"] = account_id
+        else:
+            console.print(
+                "Instagram Login: generate a token under Instagram → "
+                "API setup with Instagram business login."
+            )
+            user_id = Prompt.ask(
+                "Enter your Instagram User ID from /me?fields=user_id (optional)",
+                default="",
+            )
+            if user_id:
+                self.config["INSTAGRAM_USER_ID"] = user_id
+            if Confirm.ask("Also store Meta App ID/Secret for later token tools?", default=False):
+                self.config["FACEBOOK_APP_ID"] = Prompt.ask("Meta App ID", password=False)
+                self.config["FACEBOOK_APP_SECRET"] = Prompt.ask(
+                    "Meta App Secret", password=True
+                )
     
     def collect_settings(self):
         """Collect additional settings."""
@@ -118,44 +141,74 @@ class InstagramSetup:
         
         with console.status("[bold green]Testing Instagram API connection..."):
             try:
-                # Test basic API access
-                url = f"https://graph.facebook.com/v19.0/me"
-                params = {
-                    "access_token": self.config["INSTAGRAM_ACCESS_TOKEN"],
-                    "fields": "id,name"
-                }
-                
+                auth_mode = self.config.get("INSTAGRAM_AUTH_MODE", "facebook_login")
+                if auth_mode == "instagram_login":
+                    url = "https://graph.instagram.com/v19.0/me"
+                    params = {
+                        "access_token": self.config["INSTAGRAM_ACCESS_TOKEN"],
+                        "fields": "user_id,username,account_type",
+                    }
+                else:
+                    url = "https://graph.facebook.com/v19.0/me"
+                    params = {
+                        "access_token": self.config["INSTAGRAM_ACCESS_TOKEN"],
+                        "fields": "id,name",
+                    }
+
                 async with httpx.AsyncClient() as client:
                     response = await client.get(url, params=params)
-                    
+
                     if response.status_code == 200:
                         data = response.json()
-                        console.print(f"✅ API connection successful!")
-                        console.print(f"   Connected as: {data.get('name', 'Unknown')}")
-                        console.print(f"   User ID: {data.get('id', 'Unknown')}")
-                        
-                        # Test Instagram Business Account access if provided
+                        console.print("✅ API connection successful!")
+                        if auth_mode == "instagram_login":
+                            console.print(
+                                f"   Username: @{data.get('username', 'Unknown')}"
+                            )
+                            console.print(
+                                f"   User ID: {data.get('user_id', data.get('id', 'Unknown'))}"
+                            )
+                            console.print(
+                                f"   Account type: {data.get('account_type', 'Unknown')}"
+                            )
+                        else:
+                            console.print(
+                                f"   Connected as: {data.get('name', 'Unknown')}"
+                            )
+                            console.print(f"   User ID: {data.get('id', 'Unknown')}")
+
                         if "INSTAGRAM_BUSINESS_ACCOUNT_ID" in self.config:
                             await self._test_instagram_account()
-                        
+                        elif "INSTAGRAM_USER_ID" in self.config:
+                            self.config["INSTAGRAM_BUSINESS_ACCOUNT_ID"] = self.config[
+                                "INSTAGRAM_USER_ID"
+                            ]
+                            await self._test_instagram_account()
+
                         return True
                     else:
                         error_data = response.json()
                         console.print(f"❌ API connection failed: {error_data}")
                         return False
-                        
+
             except Exception as e:
                 console.print(f"❌ Connection error: {str(e)}")
                 return False
-    
+
     async def _test_instagram_account(self):
         """Test Instagram Business Account access."""
         try:
             account_id = self.config["INSTAGRAM_BUSINESS_ACCOUNT_ID"]
-            url = f"https://graph.facebook.com/v19.0/{account_id}"
+            auth_mode = self.config.get("INSTAGRAM_AUTH_MODE", "facebook_login")
+            host = (
+                "https://graph.instagram.com"
+                if auth_mode == "instagram_login"
+                else "https://graph.facebook.com"
+            )
+            url = f"{host}/v19.0/{account_id}"
             params = {
                 "access_token": self.config["INSTAGRAM_ACCESS_TOKEN"],
-                "fields": "id,username,name,followers_count"
+                "fields": "id,username,name,followers_count",
             }
             
             async with httpx.AsyncClient() as client:
@@ -184,16 +237,31 @@ class InstagramSetup:
         
         # Instagram API Configuration
         env_content.append("# Instagram API Configuration")
-        for key in ["INSTAGRAM_ACCESS_TOKEN", "FACEBOOK_APP_ID", "FACEBOOK_APP_SECRET", "INSTAGRAM_BUSINESS_ACCOUNT_ID"]:
+        auth_mode = self.config.get("INSTAGRAM_AUTH_MODE", "facebook_login")
+        env_content.append(f"INSTAGRAM_AUTH_MODE={auth_mode}")
+        for key in [
+            "INSTAGRAM_ACCESS_TOKEN",
+            "FACEBOOK_APP_ID",
+            "FACEBOOK_APP_SECRET",
+            "INSTAGRAM_BUSINESS_ACCOUNT_ID",
+            "INSTAGRAM_USER_ID",
+        ]:
             if key in self.config:
                 env_content.append(f"{key}={self.config[key]}")
-        
+
         env_content.append("")
-        
+
         # API Configuration
         env_content.append("# API Configuration")
-        env_content.append(f"INSTAGRAM_API_VERSION={self.config.get('INSTAGRAM_API_VERSION', 'v19.0')}")
-        env_content.append("INSTAGRAM_API_BASE_URL=https://graph.facebook.com")
+        env_content.append(
+            f"INSTAGRAM_API_VERSION={self.config.get('INSTAGRAM_API_VERSION', 'v19.0')}"
+        )
+        default_host = (
+            "https://graph.instagram.com"
+            if auth_mode == "instagram_login"
+            else "https://graph.facebook.com"
+        )
+        env_content.append(f"INSTAGRAM_API_BASE_URL={default_host}")
         
         env_content.append("")
         
@@ -238,23 +306,31 @@ class InstagramSetup:
         
         server_path = str(self.project_root / "src" / "instagram_mcp_server.py")
         
+        env_block = {
+            "INSTAGRAM_AUTH_MODE": self.config.get(
+                "INSTAGRAM_AUTH_MODE", "facebook_login"
+            ),
+            "INSTAGRAM_ACCESS_TOKEN": self.config["INSTAGRAM_ACCESS_TOKEN"],
+            "LOG_LEVEL": self.config.get("LOG_LEVEL", "INFO"),
+        }
+        for key in (
+            "FACEBOOK_APP_ID",
+            "FACEBOOK_APP_SECRET",
+            "INSTAGRAM_BUSINESS_ACCOUNT_ID",
+            "INSTAGRAM_USER_ID",
+        ):
+            if key in self.config:
+                env_block[key] = self.config[key]
+
         mcp_config = {
             "mcpServers": {
                 "instagram": {
                     "command": "python",
                     "args": [server_path],
-                    "env": {
-                        "INSTAGRAM_ACCESS_TOKEN": self.config["INSTAGRAM_ACCESS_TOKEN"],
-                        "FACEBOOK_APP_ID": self.config["FACEBOOK_APP_ID"],
-                        "FACEBOOK_APP_SECRET": self.config["FACEBOOK_APP_SECRET"],
-                        "LOG_LEVEL": self.config.get("LOG_LEVEL", "INFO")
-                    }
+                    "env": env_block,
                 }
             }
         }
-        
-        if "INSTAGRAM_BUSINESS_ACCOUNT_ID" in self.config:
-            mcp_config["mcpServers"]["instagram"]["env"]["INSTAGRAM_BUSINESS_ACCOUNT_ID"] = self.config["INSTAGRAM_BUSINESS_ACCOUNT_ID"]
         
         config_file = self.project_root / "config" / "mcp_client_config.json"
         config_file.parent.mkdir(exist_ok=True)

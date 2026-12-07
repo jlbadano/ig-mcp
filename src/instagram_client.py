@@ -14,7 +14,7 @@ import structlog
 from asyncio_throttle import Throttler
 from PIL import Image
 
-from .config import get_settings
+from .config import InstagramAuthMode, get_settings
 from .models.instagram_models import (
     AccountInsight,
     FacebookPage,
@@ -97,6 +97,8 @@ class InstagramClient:
         logger.info(
             "Instagram client initialized",
             api_version=self.settings.instagram_api_version,
+            auth_mode=self.settings.instagram_auth_mode.value,
+            api_base_url=self.settings.instagram_api_base_url,
         )
 
     async def __aenter__(self):
@@ -110,6 +112,85 @@ class InstagramClient:
     async def close(self):
         """Close the HTTP client."""
         await self.client.aclose()
+
+    @property
+    def auth_mode(self) -> InstagramAuthMode:
+        """Return configured authentication mode."""
+        return self.settings.instagram_auth_mode
+
+    def _account_id_not_configured_message(self) -> str:
+        """Helpful error when no Instagram account id is configured."""
+        if self.settings.is_instagram_login:
+            return (
+                "Instagram user ID not configured. Set INSTAGRAM_USER_ID (or "
+                "INSTAGRAM_BUSINESS_ACCOUNT_ID) from GET /me?fields=user_id on "
+                "graph.instagram.com, or omit it to auto-resolve via /me."
+            )
+        return (
+            "Instagram business account ID not configured. Set "
+            "INSTAGRAM_BUSINESS_ACCOUNT_ID from your Page-linked Instagram account."
+        )
+
+    async def _resolve_account_id(
+        self, account_id: Optional[str] = None
+    ) -> str:
+        """
+        Resolve the Instagram professional account id to use for Graph calls.
+
+        Preference order: explicit argument → configured env id → Instagram Login
+        /me?fields=user_id auto-resolve (instagram_login only).
+        """
+        if account_id:
+            return account_id
+
+        configured = self.settings.configured_account_id
+        if configured:
+            return configured
+
+        if self.settings.is_instagram_login:
+            data = await self._make_request(
+                "GET",
+                "me",
+                params={"fields": "user_id,username"},
+                use_cache=False,
+            )
+            # Meta may return a flat object or a data list depending on version.
+            if isinstance(data.get("data"), list) and data["data"]:
+                resolved = data["data"][0].get("user_id") or data["data"][0].get("id")
+            else:
+                resolved = data.get("user_id") or data.get("id")
+
+            if not resolved:
+                raise InstagramAPIError(
+                    "Could not resolve Instagram user ID from /me. "
+                    "Set INSTAGRAM_USER_ID explicitly."
+                )
+
+            # Cache on settings for subsequent calls in this process.
+            self.settings.instagram_business_account_id = resolved
+            self.settings.instagram_user_id = resolved
+            logger.info(
+                "Resolved Instagram user ID from /me",
+                user_id=resolved,
+                username=data.get("username"),
+            )
+            return resolved
+
+        raise InstagramAPIError(self._account_id_not_configured_message())
+
+    def _messaging_permission_hint(self) -> str:
+        """Permission / App Review hint for messaging errors."""
+        if self.settings.is_instagram_login:
+            return (
+                "\n\n⚠️  This error often means instagram_business_manage_messages "
+                "is missing or needs Advanced Access from Meta via App Review. "
+                "\n📖 See INSTAGRAM_DM_SETUP.md for the complete approval process."
+            )
+        return (
+            "\n\n⚠️  This error indicates that instagram_manage_messages permission "
+            "requires Advanced Access from Meta via App Review. "
+            "\n📖 See INSTAGRAM_DM_SETUP.md for the complete approval process."
+        )
 
     def _get_cache_key(self, endpoint: str, params: Dict[str, Any]) -> str:
         """Generate cache key for request."""
@@ -318,11 +399,7 @@ class InstagramClient:
         self, account_id: Optional[str] = None
     ) -> InstagramProfile:
         """Get Instagram business profile information."""
-        if not account_id:
-            account_id = self.settings.instagram_business_account_id
-
-        if not account_id:
-            raise InstagramAPIError("Instagram business account ID not configured")
+        account_id = await self._resolve_account_id(account_id)
 
         fields = [
             "id",
@@ -340,6 +417,9 @@ class InstagramClient:
 
         try:
             data = await self._make_request("GET", account_id, params=params)
+            # Instagram Login /me sometimes returns user_id instead of id.
+            if "id" not in data and data.get("user_id"):
+                data = {**data, "id": data["user_id"]}
             return InstagramProfile(**data)
         except Exception as e:
             logger.error("Failed to get profile info", error=str(e))
@@ -352,11 +432,7 @@ class InstagramClient:
         after: Optional[str] = None,
     ) -> List[InstagramMedia]:
         """Get recent media posts from Instagram account."""
-        if not account_id:
-            account_id = self.settings.instagram_business_account_id
-
-        if not account_id:
-            raise InstagramAPIError("Instagram business account ID not configured")
+        account_id = await self._resolve_account_id(account_id)
 
         fields = [
             "id",
@@ -491,9 +567,7 @@ class InstagramClient:
 
     async def publish_media(self, request: PublishMediaRequest) -> PublishMediaResponse:
         """Publish media to Instagram account."""
-        account_id = self.settings.instagram_business_account_id
-        if not account_id:
-            raise InstagramAPIError("Instagram business account ID not configured")
+        account_id = await self._resolve_account_id()
 
         try:
             # Validate image aspect ratio before API call
@@ -535,7 +609,17 @@ class InstagramClient:
             raise InstagramAPIError(f"Failed to publish media: {str(e)}")
 
     async def get_account_pages(self) -> List[FacebookPage]:
-        """Get Facebook pages connected to the account."""
+        """Get Facebook pages connected to the account.
+
+        Only available with Instagram API with Facebook Login (Page-linked).
+        """
+        if self.settings.is_instagram_login:
+            raise InstagramAPIError(
+                "get_account_pages requires INSTAGRAM_AUTH_MODE=facebook_login. "
+                "Instagram Login does not use Facebook Pages. Use get_profile_info "
+                "or set INSTAGRAM_USER_ID instead."
+            )
+
         params = {"fields": "id,name,instagram_business_account"}
 
         try:
@@ -558,11 +642,7 @@ class InstagramClient:
         period: InsightPeriod = InsightPeriod.DAY,
     ) -> List[AccountInsight]:
         """Get account-level insights."""
-        if not account_id:
-            account_id = self.settings.instagram_business_account_id
-
-        if not account_id:
-            raise InstagramAPIError("Instagram business account ID not configured")
+        account_id = await self._resolve_account_id(account_id)
 
         if not metrics:
             metrics = ["reach", "profile_views", "website_clicks"]
@@ -588,45 +668,94 @@ class InstagramClient:
             logger.error("Failed to get account insights", error=str(e))
             raise InstagramAPIError(f"Failed to get account insights: {str(e)}")
 
-    async def validate_access_token(self) -> bool:
-        """Validate the access token."""
+    async def validate_access_token(self) -> Dict[str, Any]:
+        """Validate the access token and return mode metadata."""
+        fields = (
+            "user_id,username,account_type"
+            if self.settings.is_instagram_login
+            else "id"
+        )
         try:
-            await self._make_request(
-                "GET", "me", params={"fields": "id"}, use_cache=False
+            data = await self._make_request(
+                "GET", "me", params={"fields": fields}, use_cache=False
             )
-            return True
+            result: Dict[str, Any] = {
+                "valid": True,
+                "auth_mode": self.settings.instagram_auth_mode.value,
+                "api_base_url": self.settings.instagram_api_base_url,
+            }
+            if self.settings.is_instagram_login:
+                user_id = data.get("user_id") or data.get("id")
+                if isinstance(data.get("data"), list) and data["data"]:
+                    user_id = data["data"][0].get("user_id") or user_id
+                    result["username"] = data["data"][0].get("username")
+                    result["account_type"] = data["data"][0].get("account_type")
+                else:
+                    result["username"] = data.get("username")
+                    result["account_type"] = data.get("account_type")
+                result["user_id"] = user_id
+            else:
+                result["id"] = data.get("id")
+            return result
         except InstagramAPIError:
-            return False
+            return {
+                "valid": False,
+                "auth_mode": self.settings.instagram_auth_mode.value,
+                "api_base_url": self.settings.instagram_api_base_url,
+            }
 
     async def get_conversations(
         self, page_id: Optional[str] = None, limit: int = 25
     ) -> List[InstagramConversation]:
         """
-        Get Instagram DM conversations for a Facebook page.
+        Get Instagram DM conversations.
 
-        Note: Requires instagram_manage_messages permission.
+        Facebook Login: uses Page conversations on graph.facebook.com.
+        Instagram Login: uses /me/conversations (or /{ig-user-id}/conversations)
+        on graph.instagram.com — no Facebook Page required.
+
+        Permissions: instagram_manage_messages (FB) or
+        instagram_business_manage_messages (IG Login).
         """
-        if not page_id:
-            # Try to get page ID from connected pages
-            pages = await self.get_account_pages()
-            if not pages:
-                raise InstagramAPIError(
-                    "No Facebook pages found. Please connect a Facebook page "
-                    "to your Instagram account."
-                )
-            page_id = pages[0].id
-            logger.info(f"Using page ID: {page_id}")
-
         fields = "id,updated_time,message_count"
         params = {"platform": "instagram", "fields": fields, "limit": min(limit, 100)}
 
         try:
-            data = await self._make_request(
-                "GET",
-                f"{page_id}/conversations",
-                params=params,
-                use_facebook_api=True,  # DMs use graph.facebook.com
-            )
+            if self.settings.is_instagram_login:
+                # page_id is ignored for Instagram Login; conversations are on
+                # the IG professional account itself.
+                endpoint = "me/conversations"
+                if page_id:
+                    logger.info(
+                        "Ignoring page_id in Instagram Login mode; "
+                        "using me/conversations",
+                        page_id=page_id,
+                    )
+                data = await self._make_request(
+                    "GET",
+                    endpoint,
+                    params=params,
+                    use_facebook_api=False,
+                )
+            else:
+                if not page_id:
+                    pages = await self.get_account_pages()
+                    if not pages:
+                        raise InstagramAPIError(
+                            "No Facebook pages found. Please connect a Facebook page "
+                            "to your Instagram account, or switch to "
+                            "INSTAGRAM_AUTH_MODE=instagram_login."
+                        )
+                    page_id = pages[0].id
+                    logger.info(f"Using page ID: {page_id}")
+
+                data = await self._make_request(
+                    "GET",
+                    f"{page_id}/conversations",
+                    params=params,
+                    use_facebook_api=True,  # FB Login DMs use graph.facebook.com
+                )
+
             conversations = []
 
             for item in data.get("data", []):
@@ -638,17 +767,12 @@ class InstagramClient:
         except InstagramAPIError as e:
             logger.error("Failed to get conversations", error=str(e))
             error_msg = str(e)
-            # Detect Advanced Access permission error
             if (
                 "#2" in error_msg
                 or "unavailable" in error_msg.lower()
                 or "temporarily" in error_msg.lower()
             ):
-                error_msg += (
-                    "\n\n⚠️  This error indicates that instagram_manage_messages permission "
-                    "requires Advanced Access from Meta via App Review. "
-                    "\n📖 See INSTAGRAM_DM_SETUP.md for the complete approval process."
-                )
+                error_msg += self._messaging_permission_hint()
             raise InstagramAPIError(error_msg)
         except Exception as e:
             logger.error("Failed to get conversations", error=str(e))
@@ -660,7 +784,8 @@ class InstagramClient:
         """
         Get messages from a specific Instagram DM conversation.
 
-        Note: Requires instagram_manage_messages permission.
+        Host follows auth mode (Facebook Graph for FB Login DMs,
+        Instagram Graph for Instagram Login).
         """
         fields = "id,from,to,message,created_time,attachments"
         params = {
@@ -673,7 +798,7 @@ class InstagramClient:
                 "GET",
                 conversation_id,
                 params=params,
-                use_facebook_api=True,  # DMs use graph.facebook.com
+                use_facebook_api=self.settings.is_facebook_login,
             )
             messages = []
 
@@ -692,17 +817,12 @@ class InstagramClient:
                 conversation_id=conversation_id,
             )
             error_msg = str(e)
-            # Detect Advanced Access permission error
             if (
                 "#2" in error_msg
                 or "unavailable" in error_msg.lower()
                 or "temporarily" in error_msg.lower()
             ):
-                error_msg += (
-                    "\n\n⚠️  This error indicates that instagram_manage_messages permission "
-                    "requires Advanced Access from Meta via App Review. "
-                    "\n📖 See INSTAGRAM_DM_SETUP.md for the complete approval process."
-                )
+                error_msg += self._messaging_permission_hint()
             raise InstagramAPIError(error_msg)
         except Exception as e:
             logger.error(
@@ -717,11 +837,10 @@ class InstagramClient:
         Send Instagram direct message.
 
         IMPORTANT:
-        - Requires instagram_manage_messages permission (Advanced Access)
-        - Can only reply within 24 hours of user's last message
+        - Facebook Login: instagram_manage_messages (often Advanced Access)
+        - Instagram Login: instagram_business_manage_messages on graph.instagram.com
+        - Can only reply within 24 hours of user's last message (standard window)
         - Recipient must have initiated conversation first
-
-        Note: This method may fail if Advanced Access is not approved.
         """
         message_data = {
             "recipient": {"id": request.recipient_id},
@@ -729,12 +848,21 @@ class InstagramClient:
         }
 
         try:
-            data = await self._make_request(
-                "POST",
-                "me/messages",
-                data=message_data,
-                use_facebook_api=True,  # DMs use graph.facebook.com
-            )
+            if self.settings.is_instagram_login:
+                account_id = await self._resolve_account_id()
+                data = await self._make_request(
+                    "POST",
+                    f"{account_id}/messages",
+                    data=message_data,
+                    use_facebook_api=False,
+                )
+            else:
+                data = await self._make_request(
+                    "POST",
+                    "me/messages",
+                    data=message_data,
+                    use_facebook_api=True,
+                )
 
             return SendDMResponse(
                 message_id=data.get("message_id", ""),
@@ -747,7 +875,6 @@ class InstagramClient:
                 "Failed to send DM", error=str(e), recipient=request.recipient_id
             )
             error_msg = str(e)
-            # Detect Advanced Access permission error
             if (
                 "#2" in error_msg
                 or "unavailable" in error_msg.lower()
@@ -755,11 +882,7 @@ class InstagramClient:
                 or "permissions" in error_msg.lower()
                 or "access" in error_msg.lower()
             ):
-                error_msg += (
-                    "\n\n⚠️  This error indicates that instagram_manage_messages permission "
-                    "requires Advanced Access from Meta via App Review. "
-                    "\n📖 See INSTAGRAM_DM_SETUP.md for the complete approval process."
-                )
+                error_msg += self._messaging_permission_hint()
             raise InstagramAPIError(error_msg)
         except Exception as e:
             logger.error(
@@ -772,7 +895,7 @@ class InstagramClient:
         # This is a simplified implementation
         # In a real implementation, you'd track actual usage
         return RateLimitInfo(
-            app_id=self.settings.facebook_app_id,
+            app_id=self.settings.facebook_app_id or "instagram_login",
             call_count=0,  # Would track actual calls
             total_cputime=0,
             total_time=0,
