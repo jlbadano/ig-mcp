@@ -41,25 +41,27 @@ Official docs: [Get started](https://developers.facebook.com/documentation/insta
 INSTAGRAM_AUTH_MODE=instagram_login
 INSTAGRAM_ACCESS_TOKEN=your_long_lived_token
 INSTAGRAM_USER_ID=your_ig_user_id
-# Optional until token exchange tools need them:
-# FACEBOOK_APP_ID=...
-# FACEBOOK_APP_SECRET=...
+# Required for exchange_access_token / debug_access_token:
+FACEBOOK_APP_ID=your_meta_app_id
+FACEBOOK_APP_SECRET=your_meta_app_secret
 ```
 
 ### Feature notes (Instagram Login)
 - ✅ Profile, media, publish, insights, comment moderation, DMs (with messaging permission)
+- ✅ Token tools: `exchange_access_token`, `refresh_access_token`, `debug_access_token`
 - ❌ Facebook Page discovery (`get_account_pages`)
 - ❌ Hashtag search / product tagging / partnership ads (Meta platform limits)
 - Messaging host is `graph.instagram.com` (`me/conversations`, `/{ig-user-id}/messages`)
 
 ### Refresh long-lived Instagram Login tokens
 
+Prefer the MCP tool `refresh_access_token` (applies in-memory; persist the returned token). Curl equivalent:
+
 ```bash
 curl "https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token&access_token=LONG_LIVED_TOKEN"
 ```
 
-(Token must be at least 24h old. First-class MCP refresh tools are planned.)
-
+(Token must be at least 24h old and still valid.)
 ---
 
 ## Path B — Facebook Login (Page-linked)
@@ -148,11 +150,16 @@ curl "https://graph.facebook.com/v19.0/me?fields=id&access_token=YOUR_TOKEN"
 ## 🚨 Common Issues & Solutions
 
 ### Issue: "Invalid OAuth access token"
-**Facebook Login:** exchange for a long-lived token:
+Use MCP tools when possible:
+- `exchange_access_token` — short → long-lived (both modes; needs app secret)
+- `refresh_access_token` — Instagram Login only (`ig_refresh_token`)
+- `debug_access_token` — inspect validity / scopes / expiry
+
+**Facebook Login curl:**
 ```bash
 curl "https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_exchange_token&client_id=YOUR_APP_ID&client_secret=YOUR_APP_SECRET&fb_exchange_token=YOUR_SHORT_TOKEN"
 ```
-**Instagram Login:** regenerate from App Dashboard or refresh with `ig_refresh_token` (above).
+**Instagram Login:** regenerate from App Dashboard, `exchange_access_token`, or `refresh_access_token`.
 
 ### Issue: "Instagram account not found"
 - Ensure the account is Business/Creator (not Personal)

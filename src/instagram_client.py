@@ -42,6 +42,8 @@ from .models.instagram_models import (
     SendDMRequest,
     SendDMResponse,
     SetMediaCommentsEnabledResponse,
+    TokenExchangeResponse,
+    DebugTokenResponse,
 )
 
 # Container processing budgets (seconds). Meta recommends polling about once
@@ -1199,6 +1201,227 @@ class InstagramClient:
                 "auth_mode": self.settings.instagram_auth_mode.value,
                 "api_base_url": self.settings.instagram_api_base_url,
             }
+
+    def _require_app_credentials(self, *, need_app_id: bool = True) -> None:
+        """Ensure Meta app id/secret are configured for token tooling."""
+        missing = []
+        if need_app_id and not self.settings.facebook_app_id:
+            missing.append("FACEBOOK_APP_ID")
+        if not self.settings.facebook_app_secret:
+            missing.append("FACEBOOK_APP_SECRET")
+        if missing:
+            raise InstagramAPIError(
+                "Token tools require "
+                + ", ".join(missing)
+                + ". Set them in the environment (needed for token exchange / "
+                "debug even in instagram_login mode)."
+            )
+
+    def _apply_access_token(self, new_token: str) -> None:
+        """Update in-memory token used by this client process."""
+        self.access_token = new_token
+        self.settings.instagram_access_token = new_token
+        # Drop cached Graph responses that may have been fetched with the old token.
+        self._cache.clear()
+        logger.info("Applied new access token in memory for this process")
+
+    async def _oauth_get(self, url: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        """GET an OAuth/token endpoint that is not a standard Graph node path."""
+        async with self.throttler:
+            try:
+                response = await self.client.get(url, params=params)
+                if response.status_code == 429:
+                    raise RateLimitExceeded("Instagram API rate limit exceeded")
+                data = response.json()
+                if "error" in data:
+                    error = data["error"]
+                    raise InstagramAPIError(
+                        error.get("message", "Unknown OAuth error"),
+                        error.get("code"),
+                        error.get("error_subcode"),
+                    )
+                return data
+            except httpx.RequestError as e:
+                raise InstagramAPIError(f"HTTP request failed: {str(e)}")
+            except json.JSONDecodeError as e:
+                raise InstagramAPIError(f"Invalid JSON response: {str(e)}")
+
+    async def exchange_access_token(
+        self,
+        *,
+        short_lived_token: Optional[str] = None,
+        apply_in_memory: bool = True,
+    ) -> TokenExchangeResponse:
+        """
+        Exchange a short-lived token for a long-lived token.
+
+        - Facebook Login: ``oauth/access_token`` + ``fb_exchange_token``
+        - Instagram Login: ``/access_token`` + ``ig_exchange_token`` (needs app secret)
+        """
+        token = short_lived_token or self.access_token
+        if not token:
+            raise InstagramAPIError("No access token provided for exchange")
+
+        auth_mode = self.settings.instagram_auth_mode.value
+
+        if self.settings.is_instagram_login:
+            self._require_app_credentials(need_app_id=False)
+            data = await self._oauth_get(
+                "https://graph.instagram.com/access_token",
+                {
+                    "grant_type": "ig_exchange_token",
+                    "client_secret": self.settings.facebook_app_secret,
+                    "access_token": token,
+                },
+            )
+            note = (
+                "Instagram Login long-lived tokens last ~60 days. Persist the "
+                "returned access_token in INSTAGRAM_ACCESS_TOKEN / your secret store."
+            )
+        else:
+            self._require_app_credentials(need_app_id=True)
+            version = self.settings.instagram_api_version
+            data = await self._oauth_get(
+                f"https://graph.facebook.com/{version}/oauth/access_token",
+                {
+                    "grant_type": "fb_exchange_token",
+                    "client_id": self.settings.facebook_app_id,
+                    "client_secret": self.settings.facebook_app_secret,
+                    "fb_exchange_token": token,
+                },
+            )
+            note = (
+                "Facebook Login long-lived user tokens last ~60 days. Persist the "
+                "returned access_token; Page tokens may need a separate Page exchange."
+            )
+
+        new_token = data.get("access_token")
+        if not new_token:
+            raise InstagramAPIError(
+                "Token exchange succeeded but no access_token returned"
+            )
+
+        applied = False
+        if apply_in_memory:
+            self._apply_access_token(new_token)
+            applied = True
+
+        return TokenExchangeResponse(
+            access_token=new_token,
+            token_type=data.get("token_type"),
+            expires_in=data.get("expires_in"),
+            auth_mode=auth_mode,
+            applied_in_memory=applied,
+            note=note,
+        )
+
+    async def refresh_access_token(
+        self,
+        *,
+        access_token: Optional[str] = None,
+        apply_in_memory: bool = True,
+    ) -> TokenExchangeResponse:
+        """
+        Refresh a long-lived Instagram Login token (~60 more days).
+
+        Requirements: token is valid, at least 24h old, and not expired.
+        Facebook Login has no equivalent refresh endpoint — use
+        ``exchange_access_token`` again with a fresh short-lived token instead.
+        """
+        if self.settings.is_facebook_login:
+            raise InstagramAPIError(
+                "refresh_access_token is only available for "
+                "INSTAGRAM_AUTH_MODE=instagram_login (ig_refresh_token). "
+                "For facebook_login, obtain a new short-lived user token and call "
+                "exchange_access_token."
+            )
+
+        token = access_token or self.access_token
+        if not token:
+            raise InstagramAPIError("No access token provided for refresh")
+
+        data = await self._oauth_get(
+            "https://graph.instagram.com/refresh_access_token",
+            {
+                "grant_type": "ig_refresh_token",
+                "access_token": token,
+            },
+        )
+        new_token = data.get("access_token")
+        if not new_token:
+            raise InstagramAPIError(
+                "Token refresh succeeded but no access_token returned"
+            )
+
+        applied = False
+        if apply_in_memory:
+            self._apply_access_token(new_token)
+            applied = True
+
+        return TokenExchangeResponse(
+            access_token=new_token,
+            token_type=data.get("token_type"),
+            expires_in=data.get("expires_in"),
+            auth_mode=self.settings.instagram_auth_mode.value,
+            applied_in_memory=applied,
+            note=(
+                "Refreshed Instagram Login long-lived token (~60 days). Token must "
+                "have been at least 24h old. Persist access_token outside this process."
+            ),
+        )
+
+    async def debug_access_token(
+        self, *, input_token: Optional[str] = None
+    ) -> DebugTokenResponse:
+        """
+        Inspect token metadata.
+
+        Uses ``GET graph.facebook.com/debug_token`` with an app access token
+        (requires FACEBOOK_APP_ID + FACEBOOK_APP_SECRET). Works for tokens from
+        the same Meta app. For Instagram Login without app credentials, falls
+        back to ``validate_access_token`` (/me) with a limited result.
+        """
+        token = input_token or self.access_token
+        auth_mode = self.settings.instagram_auth_mode.value
+
+        if self.settings.facebook_app_id and self.settings.facebook_app_secret:
+            app_token = (
+                f"{self.settings.facebook_app_id}|{self.settings.facebook_app_secret}"
+            )
+            version = self.settings.instagram_api_version
+            data = await self._oauth_get(
+                f"https://graph.facebook.com/{version}/debug_token",
+                {"input_token": token, "access_token": app_token},
+            )
+            payload = data.get("data") or {}
+            return DebugTokenResponse(
+                valid=bool(payload.get("is_valid")),
+                auth_mode=auth_mode,
+                app_id=payload.get("app_id"),
+                application=payload.get("application"),
+                user_id=payload.get("user_id"),
+                scopes=payload.get("scopes"),
+                expires_at=payload.get("expires_at"),
+                data_access_expires_at=payload.get("data_access_expires_at"),
+                issued_at=payload.get("issued_at"),
+                type=payload.get("type"),
+                error=payload.get("error"),
+                raw=payload,
+                note="Inspected via graph.facebook.com/debug_token (app token).",
+            )
+
+        # Fallback: lightweight /me check (no expiry/scopes without app secret).
+        status = await self.validate_access_token()
+        return DebugTokenResponse(
+            valid=bool(status.get("valid")),
+            auth_mode=auth_mode,
+            user_id=status.get("user_id") or status.get("id"),
+            note=(
+                "Limited debug: set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET to use "
+                "debug_token (scopes, expires_at). Fell back to GET /me validation."
+            ),
+            raw=status,
+        )
 
     async def get_conversations(
         self, page_id: Optional[str] = None, limit: int = 25

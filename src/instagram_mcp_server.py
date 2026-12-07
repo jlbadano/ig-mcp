@@ -568,6 +568,83 @@ class InstagramMCPServer:
                     inputSchema={"type": "object", "properties": {}},
                 ),
                 Tool(
+                    name="exchange_access_token",
+                    description=(
+                        "Exchange a short-lived token for a long-lived token. "
+                        "Facebook Login: fb_exchange_token (needs APP_ID+SECRET). "
+                        "Instagram Login: ig_exchange_token (needs APP_SECRET). "
+                        "Returns the new token; optionally applies it in-memory for "
+                        "this process (persist to INSTAGRAM_ACCESS_TOKEN yourself)."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "short_lived_token": {
+                                "type": "string",
+                                "description": (
+                                    "Short-lived token to exchange (optional; "
+                                    "defaults to configured INSTAGRAM_ACCESS_TOKEN)"
+                                ),
+                            },
+                            "apply_in_memory": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": (
+                                    "If true, update the running client's token"
+                                ),
+                            },
+                        },
+                    },
+                ),
+                Tool(
+                    name="refresh_access_token",
+                    description=(
+                        "Refresh a long-lived Instagram Login token "
+                        "(ig_refresh_token, ~60 more days). Token must be valid and "
+                        "at least 24h old. Not available for facebook_login — use "
+                        "exchange_access_token instead."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "access_token": {
+                                "type": "string",
+                                "description": (
+                                    "Long-lived token to refresh (optional; defaults "
+                                    "to configured token)"
+                                ),
+                            },
+                            "apply_in_memory": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": (
+                                    "If true, update the running client's token"
+                                ),
+                            },
+                        },
+                    },
+                ),
+                Tool(
+                    name="debug_access_token",
+                    description=(
+                        "Inspect token metadata (validity, scopes, expiry). Uses "
+                        "graph.facebook.com/debug_token when FACEBOOK_APP_ID and "
+                        "FACEBOOK_APP_SECRET are set; otherwise falls back to /me."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "input_token": {
+                                "type": "string",
+                                "description": (
+                                    "Token to inspect (optional; defaults to "
+                                    "configured INSTAGRAM_ACCESS_TOKEN)"
+                                ),
+                            }
+                        },
+                    },
+                ),
+                Tool(
                     name="get_conversations",
                     description=(
                         "Get Instagram DM conversations. "
@@ -942,6 +1019,47 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data=token_status,
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "exchange_access_token":
+                    response = await instagram_client.exchange_access_token(
+                        short_lived_token=arguments.get("short_lived_token"),
+                        apply_in_memory=bool(arguments.get("apply_in_memory", True)),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "refresh_access_token":
+                    response = await instagram_client.refresh_access_token(
+                        access_token=arguments.get("access_token"),
+                        apply_in_memory=bool(arguments.get("apply_in_memory", True)),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "debug_access_token":
+                    response = await instagram_client.debug_access_token(
+                        input_token=arguments.get("input_token")
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),

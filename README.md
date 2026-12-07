@@ -31,6 +31,9 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - **Get Conversation Messages**: Read messages from specific conversations
 - **Send DM**: Reply to Instagram direct messages
 - **Validate Access Token**: Check token validity and report auth mode
+- **Exchange Access Token**: Short-lived → long-lived (FB `fb_exchange_token` / IG `ig_exchange_token`)
+- **Refresh Access Token**: Refresh Instagram Login long-lived tokens (`ig_refresh_token`)
+- **Debug Access Token**: Inspect scopes / expiry via `debug_token` (or `/me` fallback)
 
 ### 📊 Resources (Application-controlled)
 - **Profile Data**: Access to profile information including follower counts, bio, etc.
