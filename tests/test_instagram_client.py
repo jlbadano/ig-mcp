@@ -682,7 +682,9 @@ class TestInstagramLoginMode:
     async def test_get_conversations_uses_instagram_host(self, ig_login_client):
         """Instagram Login DMs use me/conversations without forcing FB host."""
         ig_login_client._make_request = AsyncMock(
-            return_value={"data": [{"id": "conv_1", "updated_time": "2026-01-01T00:00:00+0000"}]}
+            return_value={
+                "data": [{"id": "conv_1", "updated_time": "2026-01-01T00:00:00+0000"}]
+            }
         )
 
         conversations = await ig_login_client.get_conversations(limit=10)
@@ -691,7 +693,9 @@ class TestInstagramLoginMode:
         assert conversations[0].id == "conv_1"
         assert ig_login_client._make_request.call_args.args[0] == "GET"
         assert ig_login_client._make_request.call_args.args[1] == "me/conversations"
-        assert ig_login_client._make_request.call_args.kwargs["use_facebook_api"] is False
+        assert (
+            ig_login_client._make_request.call_args.kwargs["use_facebook_api"] is False
+        )
 
     @pytest.mark.asyncio
     async def test_send_dm_uses_ig_user_messages(self, ig_login_client):
@@ -709,7 +713,9 @@ class TestInstagramLoginMode:
         assert response.success is True
         assert response.message_id == "mid_1"
         assert ig_login_client._make_request.call_args.args[1] == "ig_user_123/messages"
-        assert ig_login_client._make_request.call_args.kwargs["use_facebook_api"] is False
+        assert (
+            ig_login_client._make_request.call_args.kwargs["use_facebook_api"] is False
+        )
 
     @pytest.mark.asyncio
     async def test_validate_access_token_instagram_login(self, ig_login_client):
@@ -764,11 +770,24 @@ class TestAuthModeConfig:
             InstagramMCPSettings,
         )
 
+        # CI workflows export INSTAGRAM_BUSINESS_ACCOUNT_ID; clear related env so
+        # this unit test only sees the kwargs under test.
+        for key in (
+            "INSTAGRAM_BUSINESS_ACCOUNT_ID",
+            "INSTAGRAM_USER_ID",
+            "INSTAGRAM_API_BASE_URL",
+            "FACEBOOK_APP_ID",
+            "FACEBOOK_APP_SECRET",
+            "INSTAGRAM_AUTH_MODE",
+        ):
+            monkeypatch.delenv(key, raising=False)
+
         settings = InstagramMCPSettings(
             _env_file=None,
             instagram_access_token="token",
             instagram_auth_mode=InstagramAuthMode.INSTAGRAM_LOGIN,
             instagram_user_id="12345",
+            instagram_business_account_id=None,
             facebook_app_id=None,
             facebook_app_secret=None,
             instagram_api_base_url=None,
@@ -779,9 +798,12 @@ class TestAuthModeConfig:
         assert settings.configured_account_id == "12345"
         assert settings.instagram_business_account_id == "12345"
 
-    def test_facebook_login_defaults_host(self):
+    def test_facebook_login_defaults_host(self, monkeypatch):
         """facebook_login defaults to graph.facebook.com."""
         from src.config import FACEBOOK_GRAPH_HOST, InstagramMCPSettings
+
+        monkeypatch.delenv("INSTAGRAM_API_BASE_URL", raising=False)
+        monkeypatch.delenv("INSTAGRAM_AUTH_MODE", raising=False)
 
         settings = InstagramMCPSettings(
             _env_file=None,

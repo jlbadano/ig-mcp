@@ -131,9 +131,7 @@ class InstagramClient:
             "INSTAGRAM_BUSINESS_ACCOUNT_ID from your Page-linked Instagram account."
         )
 
-    async def _resolve_account_id(
-        self, account_id: Optional[str] = None
-    ) -> str:
+    async def _resolve_account_id(self, account_id: Optional[str] = None) -> str:
         """
         Resolve the Instagram professional account id to use for Graph calls.
 

@@ -203,10 +203,7 @@ class InstagramMCPSettings(BaseSettings):
                 self.instagram_api_base_url = INSTAGRAM_GRAPH_HOST
             # Prefer explicit user id into the shared account id slot when only
             # INSTAGRAM_USER_ID is set.
-            if (
-                not self.instagram_business_account_id
-                and self.instagram_user_id
-            ):
+            if not self.instagram_business_account_id and self.instagram_user_id:
                 self.instagram_business_account_id = self.instagram_user_id
 
         return self
@@ -230,9 +227,7 @@ class InstagramMCPSettings(BaseSettings):
     def instagram_api_url(self) -> str:
         """Get the full Instagram API URL."""
         base = self.instagram_api_base_url or (
-            INSTAGRAM_GRAPH_HOST
-            if self.is_instagram_login
-            else FACEBOOK_GRAPH_HOST
+            INSTAGRAM_GRAPH_HOST if self.is_instagram_login else FACEBOOK_GRAPH_HOST
         )
         return f"{base}/{self.instagram_api_version}"
 

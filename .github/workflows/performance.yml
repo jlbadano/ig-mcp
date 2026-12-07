@@ -48,10 +48,19 @@ jobs:
         @pytest.fixture
         def mock_settings():
             """Mock settings for testing."""
+            from src.config import InstagramAuthMode
             settings = MagicMock()
             settings.instagram_api_url = "https://graph.facebook.com/v19.0"
+            settings.instagram_api_base_url = "https://graph.facebook.com"
+            settings.instagram_api_version = "v19.0"
             settings.instagram_access_token = "test_token"
             settings.instagram_business_account_id = "test_account_id"
+            settings.instagram_user_id = None
+            settings.configured_account_id = "test_account_id"
+            settings.facebook_app_id = "test_app_id"
+            settings.instagram_auth_mode = InstagramAuthMode.FACEBOOK_LOGIN
+            settings.is_facebook_login = True
+            settings.is_instagram_login = False
             settings.rate_limit_requests_per_hour = 200
             settings.cache_enabled = True
             settings.cache_ttl_seconds = 300
@@ -192,10 +201,19 @@ jobs:
         def test_memory_usage():
             """Profile memory usage of Instagram client."""
             # Mock settings
+            from src.config import InstagramAuthMode
             mock_settings = MagicMock()
             mock_settings.instagram_api_url = "https://graph.facebook.com/v19.0"
+            mock_settings.instagram_api_base_url = "https://graph.facebook.com"
+            mock_settings.instagram_api_version = "v19.0"
             mock_settings.instagram_access_token = "test_token"
             mock_settings.instagram_business_account_id = "test_account_id"
+            mock_settings.instagram_user_id = None
+            mock_settings.configured_account_id = "test_account_id"
+            mock_settings.facebook_app_id = "test_app_id"
+            mock_settings.instagram_auth_mode = InstagramAuthMode.FACEBOOK_LOGIN
+            mock_settings.is_facebook_login = True
+            mock_settings.is_instagram_login = False
             mock_settings.rate_limit_requests_per_hour = 200
             mock_settings.cache_enabled = True
             mock_settings.cache_ttl_seconds = 300
@@ -278,6 +296,7 @@ jobs:
         import asyncio
         import nest_asyncio
 
+        from src.config import InstagramAuthMode
         from src.instagram_client import InstagramClient
 
         # Apply nest_asyncio to allow nested event loops
@@ -288,11 +307,19 @@ jobs:
             
             def on_start(self):
                 """Setup for each user."""
-                # Mock settings
+                # Mock settings (facebook_login defaults)
                 mock_settings = MagicMock()
                 mock_settings.instagram_api_url = "https://graph.facebook.com/v19.0"
+                mock_settings.instagram_api_base_url = "https://graph.facebook.com"
+                mock_settings.instagram_api_version = "v19.0"
                 mock_settings.instagram_access_token = "test_token"
                 mock_settings.instagram_business_account_id = "test_account_id"
+                mock_settings.instagram_user_id = None
+                mock_settings.configured_account_id = "test_account_id"
+                mock_settings.facebook_app_id = "test_app_id"
+                mock_settings.instagram_auth_mode = InstagramAuthMode.FACEBOOK_LOGIN
+                mock_settings.is_facebook_login = True
+                mock_settings.is_instagram_login = False
                 mock_settings.rate_limit_requests_per_hour = 200
                 mock_settings.cache_enabled = True
                 mock_settings.cache_ttl_seconds = 300
@@ -335,7 +362,9 @@ jobs:
                 
                 # Use existing event loop with nest_asyncio
                 result = asyncio.get_event_loop().run_until_complete(self.client.validate_access_token())
-                assert result is True
+                # validate_access_token returns a status dict (auth mode metadata)
+                assert isinstance(result, dict)
+                assert result.get("valid") is True
         EOF
 
     - name: Run load test
