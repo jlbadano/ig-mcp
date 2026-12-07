@@ -4,10 +4,12 @@ Unit tests for Instagram API client.
 
 import asyncio
 from datetime import datetime
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from PIL import Image
 
 
 # Mock the settings before importing the client
@@ -166,8 +168,243 @@ class TestInstagramClient:
         instagram_client._make_request.assert_called_once_with(
             "GET",
             f"test_media_id/insights",
-            params={"metric": "impressions,reach,likes,comments,shares,saves"},
+            params={"metric": "reach,likes,comments,shares,saved,views"},
         )
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_explicit_metrics_include_views(
+        self, instagram_client
+    ):
+        """Explicit metrics (including views) are sent to the API in the given order."""
+        instagram_client._make_request = AsyncMock(return_value={"data": []})
+
+        await instagram_client.get_media_insights(
+            "test_media_id",
+            [
+                InsightMetric.VIEWS,
+                InsightMetric.REACH,
+                InsightMetric.TOTAL_INTERACTIONS,
+            ],
+        )
+
+        instagram_client._make_request.assert_called_once_with(
+            "GET",
+            "test_media_id/insights",
+            params={"metric": "views,reach,total_interactions"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_drops_rejected_metric_and_retries(
+        self, instagram_client
+    ):
+        """A metric rejected for the media type is dropped and the request retried once."""
+        api_error = InstagramAPIError(
+            "(#100) metric[1] must be one of the following values: reach, saved, likes",
+            error_code=100,
+        )
+        mock_response = {
+            "data": [
+                {
+                    "name": "reach",
+                    "period": "lifetime",
+                    "values": [{"value": 800}],
+                    "title": "Reach",
+                    "description": "Total reach",
+                },
+                {
+                    "name": "saved",
+                    "period": "lifetime",
+                    "values": [{"value": 3}],
+                    "title": "Saved",
+                    "description": "Total saves",
+                },
+            ]
+        }
+        instagram_client._make_request = AsyncMock(
+            side_effect=[api_error, mock_response]
+        )
+
+        insights = await instagram_client.get_media_insights(
+            "test_media_id",
+            [InsightMetric.REACH, InsightMetric.VIEWS, InsightMetric.SAVED],
+        )
+
+        assert [insight.name for insight in insights] == ["reach", "saved"]
+        assert instagram_client._make_request.call_count == 2
+        instagram_client._make_request.assert_called_with(
+            "GET", "test_media_id/insights", params={"metric": "reach,saved"}
+        )
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_drops_unsupported_metric_for_media_type(
+        self, instagram_client
+    ):
+        """The "does not support the X metric for this media product type" rejection is handled."""
+        api_error = InstagramAPIError(
+            "(#100) The Media Insights API does not support the "
+            "ig_reels_avg_watch_time metric for this media product type.",
+            error_code=100,
+        )
+        mock_response = {
+            "data": [
+                {
+                    "name": "views",
+                    "period": "lifetime",
+                    "values": [{"value": 1625}],
+                    "title": "Views",
+                    "description": "Total views",
+                }
+            ]
+        }
+        instagram_client._make_request = AsyncMock(
+            side_effect=[api_error, mock_response]
+        )
+
+        insights = await instagram_client.get_media_insights(
+            "test_media_id",
+            [
+                InsightMetric.REACH,
+                InsightMetric.IG_REELS_AVG_WATCH_TIME,
+                InsightMetric.VIEWS,
+            ],
+        )
+
+        assert [insight.name for insight in insights] == ["views"]
+        assert instagram_client._make_request.call_count == 2
+        instagram_client._make_request.assert_called_with(
+            "GET", "test_media_id/insights", params={"metric": "reach,views"}
+        )
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_drops_all_unsupported_metrics_named_at_once(
+        self, instagram_client
+    ):
+        """Real API format: every unsupported metric is listed in a single rejection."""
+        api_error = InstagramAPIError(
+            "(#100) The Media Insights API does not support the "
+            "ig_reels_avg_watch_time, reels_skip_rate metric for this media product type.",
+            error_code=100,
+        )
+        instagram_client._make_request = AsyncMock(
+            side_effect=[api_error, {"data": []}]
+        )
+
+        await instagram_client.get_media_insights(
+            "test_media_id",
+            [
+                InsightMetric.REACH,
+                InsightMetric.IG_REELS_AVG_WATCH_TIME,
+                InsightMetric.REELS_SKIP_RATE,
+                InsightMetric.VIEWS,
+            ],
+        )
+
+        requested = [
+            call.kwargs["params"]["metric"]
+            for call in instagram_client._make_request.call_args_list
+        ]
+        assert requested == [
+            "reach,ig_reels_avg_watch_time,reels_skip_rate,views",
+            "reach,views",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_retries_until_all_rejected_metrics_dropped(
+        self, instagram_client
+    ):
+        """Defensive: if the API names one unsupported metric per rejection, every round shrinks the list."""
+
+        def unsupported(metric: str) -> InstagramAPIError:
+            return InstagramAPIError(
+                f"(#100) The Media Insights API does not support the {metric} "
+                "metric for this media product type.",
+                error_code=100,
+            )
+
+        instagram_client._make_request = AsyncMock(
+            side_effect=[
+                unsupported("ig_reels_avg_watch_time"),
+                unsupported("reels_skip_rate"),
+                {"data": []},
+            ]
+        )
+
+        await instagram_client.get_media_insights(
+            "test_media_id",
+            [
+                InsightMetric.REACH,
+                InsightMetric.IG_REELS_AVG_WATCH_TIME,
+                InsightMetric.REELS_SKIP_RATE,
+                InsightMetric.VIEWS,
+            ],
+        )
+
+        requested = [
+            call.kwargs["params"]["metric"]
+            for call in instagram_client._make_request.call_args_list
+        ]
+        assert requested == [
+            "reach,ig_reels_avg_watch_time,reels_skip_rate,views",
+            "reach,reels_skip_rate,views",
+            "reach,views",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_raises_when_all_metrics_rejected(
+        self, instagram_client
+    ):
+        """If nothing remains after filtering, the original API error is propagated."""
+        api_error = InstagramAPIError(
+            "(#100) metric[0] must be one of the following values: reach",
+            error_code=100,
+        )
+        instagram_client._make_request = AsyncMock(side_effect=api_error)
+
+        with pytest.raises(InstagramAPIError, match="must be one of the following"):
+            await instagram_client.get_media_insights(
+                "test_media_id", [InsightMetric.VIEWS]
+            )
+
+        assert instagram_client._make_request.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_does_not_retry_on_other_errors(
+        self, instagram_client
+    ):
+        """Errors other than the metric-list rejection are not retried."""
+        api_error = InstagramAPIError(
+            "(#10) Not enough viewers for the media to show insights", error_code=10
+        )
+        instagram_client._make_request = AsyncMock(side_effect=api_error)
+
+        with pytest.raises(InstagramAPIError, match="Not enough viewers"):
+            await instagram_client.get_media_insights(
+                "test_media_id", [InsightMetric.REACH]
+            )
+
+        assert instagram_client._make_request.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_get_media_insights_accepts_empty_values(self, instagram_client):
+        """Metrics without data come back as an empty data set, not 0."""
+        mock_response = {
+            "data": [
+                {
+                    "name": "views",
+                    "period": "lifetime",
+                    "title": "Views",
+                    "description": "Total views",
+                }
+            ]
+        }
+        instagram_client._make_request = AsyncMock(return_value=mock_response)
+
+        insights = await instagram_client.get_media_insights(
+            "test_media_id", [InsightMetric.VIEWS]
+        )
+
+        assert insights[0].name == "views"
+        assert insights[0].values is None
 
     @pytest.mark.asyncio
     async def test_publish_media_success(self, instagram_client):
@@ -179,6 +416,14 @@ class TestInstagramClient:
         instagram_client._make_request = AsyncMock(
             side_effect=[container_response, publish_response]
         )
+
+        # publish_media downloads the image to validate aspect ratio first
+        image_bytes = BytesIO()
+        Image.new("RGB", (100, 100), color="red").save(image_bytes, format="PNG")
+        image_response = MagicMock()
+        image_response.content = image_bytes.getvalue()
+        image_response.raise_for_status = MagicMock()
+        instagram_client.client.get = AsyncMock(return_value=image_response)
 
         # Create publish request
         request = PublishMediaRequest(
@@ -194,6 +439,9 @@ class TestInstagramClient:
 
         # Verify API calls
         assert instagram_client._make_request.call_count == 2
+        instagram_client.client.get.assert_awaited_once_with(
+            "https://example.com/image.jpg"
+        )
 
     @pytest.mark.asyncio
     async def test_validate_access_token_success(self, instagram_client):

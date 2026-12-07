@@ -31,6 +31,13 @@ from .models.instagram_models import (
 # Configure logging
 logger = structlog.get_logger(__name__)
 
+# Metric names exposed by the get_media_insights tool. Derived from InsightMetric
+# so the JSON schema never drifts from the enum; account-level metrics excluded.
+ACCOUNT_ONLY_INSIGHT_METRICS = frozenset({InsightMetric.WEBSITE_CLICKS})
+MEDIA_INSIGHT_METRIC_NAMES: List[str] = [
+    m.value for m in InsightMetric if m not in ACCOUNT_ONLY_INSIGHT_METRICS
+]
+
 # Global Instagram client
 instagram_client: Optional[InstagramClient] = None
 
@@ -117,19 +124,23 @@ class InstagramMCPServer:
                                 "type": "array",
                                 "items": {
                                     "type": "string",
-                                    "enum": [
-                                        "reach",
-                                        "likes",
-                                        "comments",
-                                        "shares",
-                                        "saved",
-                                        "video_views",
-                                    ],
+                                    "enum": MEDIA_INSIGHT_METRIC_NAMES,
                                 },
                                 "description": (
-                                    "Specific metrics to retrieve (optional, "
-                                    "gets all available if not specified). "
-                                    "Note: video_views only works for video posts"
+                                    "Specific metrics to retrieve (optional; defaults "
+                                    "to reach, likes, comments, shares, saved, views). "
+                                    "Graph API v27 media metrics - reach, likes, "
+                                    "comments, shares, saved, views, total_interactions, "
+                                    "reposts, profile_visits, profile_activity, follows; "
+                                    "reels-only: ig_reels_avg_watch_time, "
+                                    "ig_reels_video_view_total_time, reels_skip_rate, "
+                                    "crossposted_views; facebook_views (throws if not "
+                                    "shared to Facebook); total_likes, total_comments, "
+                                    "total_views (documented as Facebook Login "
+                                    "only); impressions is "
+                                    "deprecated for media created after 2024-07-02. "
+                                    "Metrics rejected for the given media type are "
+                                    "dropped and the request is retried with the rest."
                                 ),
                             },
                         },
@@ -209,12 +220,20 @@ class InstagramMCPServer:
                                         "accounts_engaged",
                                     ],
                                 },
-                                "description": "Specific metrics to retrieve (Note: follower_count is available via get_profile_info)",
+                                "description": (
+                                    "Specific metrics to retrieve "
+                                    "(Note: follower_count is available via "
+                                    "get_profile_info)"
+                                ),
                             },
                             "period": {
                                 "type": "string",
                                 "enum": ["day", "lifetime"],
-                                "description": "Time period for insights (day for engagement metrics, lifetime for demographics)",
+                                "description": (
+                                    "Time period for insights (day for "
+                                    "engagement metrics, lifetime for "
+                                    "demographics)"
+                                ),
                                 "default": "day",
                             },
                         },
@@ -323,7 +342,7 @@ class InstagramMCPServer:
 
                     result = MCPToolResult(
                         success=True,
-                        data=profile.model_dump(mode='json'),
+                        data=profile.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),
@@ -342,7 +361,7 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data={
-                            "posts": [post.model_dump(mode='json') for post in posts],
+                            "posts": [post.model_dump(mode="json") for post in posts],
                             "count": len(posts),
                         },
                         metadata={
@@ -366,7 +385,9 @@ class InstagramMCPServer:
                         success=True,
                         data={
                             "media_id": media_id,
-                            "insights": [insight.model_dump(mode='json') for insight in insights],
+                            "insights": [
+                                insight.model_dump(mode="json") for insight in insights
+                            ],
                         },
                         metadata={
                             "tool": name,
@@ -380,7 +401,7 @@ class InstagramMCPServer:
 
                     result = MCPToolResult(
                         success=True,
-                        data=response.model_dump(mode='json'),
+                        data=response.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),
@@ -393,7 +414,7 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data={
-                            "pages": [page.model_dump(mode='json') for page in pages],
+                            "pages": [page.model_dump(mode="json") for page in pages],
                             "count": len(pages),
                         },
                         metadata={
@@ -414,7 +435,9 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data={
-                            "insights": [insight.model_dump(mode='json') for insight in insights],
+                            "insights": [
+                                insight.model_dump(mode="json") for insight in insights
+                            ],
                             "period": period.value,
                         },
                         metadata={
@@ -446,13 +469,15 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data={
-                            "conversations": [conv.model_dump(mode='json') for conv in conversations],
+                            "conversations": [
+                                conv.model_dump(mode="json") for conv in conversations
+                            ],
                             "count": len(conversations),
                         },
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),
-                            "note": "Requires instagram_manage_messages permission"
+                            "note": "Requires instagram_manage_messages permission",
                         },
                     )
 
@@ -468,7 +493,9 @@ class InstagramMCPServer:
                         success=True,
                         data={
                             "conversation_id": conversation_id,
-                            "messages": [msg.model_dump(mode='json') for msg in messages],
+                            "messages": [
+                                msg.model_dump(mode="json") for msg in messages
+                            ],
                             "count": len(messages),
                         },
                         metadata={
@@ -485,11 +512,11 @@ class InstagramMCPServer:
 
                     result = MCPToolResult(
                         success=True,
-                        data=response.model_dump(mode='json'),
+                        data=response.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),
-                            "note": "24-hour response window applies. Requires Advanced Access."
+                            "note": "24-hour response window applies. Requires Advanced Access.",
                         },
                     )
 
@@ -513,7 +540,12 @@ class InstagramMCPServer:
                     success=False, error=f"Tool execution failed: {str(e)}"
                 )
 
-            return [TextContent(type="text", text=json.dumps(result.model_dump(mode='json'), indent=2))]
+            return [
+                TextContent(
+                    type="text",
+                    text=json.dumps(result.model_dump(mode="json"), indent=2),
+                )
+            ]
 
         # Resources
         @self.server.list_resources()
@@ -557,21 +589,26 @@ class InstagramMCPServer:
             try:
                 if uri == "instagram://profile":
                     profile = await instagram_client.get_profile_info()
-                    return json.dumps(profile.model_dump(mode='json'), indent=2)
+                    return json.dumps(profile.model_dump(mode="json"), indent=2)
 
                 elif uri == "instagram://media/recent":
                     posts = await instagram_client.get_media_posts(limit=10)
-                    return json.dumps([post.model_dump(mode='json') for post in posts], indent=2)
+                    return json.dumps(
+                        [post.model_dump(mode="json") for post in posts], indent=2
+                    )
 
                 elif uri == "instagram://insights/account":
                     insights = await instagram_client.get_account_insights()
                     return json.dumps(
-                        [insight.model_dump(mode='json') for insight in insights], indent=2
+                        [insight.model_dump(mode="json") for insight in insights],
+                        indent=2,
                     )
 
                 elif uri == "instagram://pages":
                     pages = await instagram_client.get_account_pages()
-                    return json.dumps([page.model_dump(mode='json') for page in pages], indent=2)
+                    return json.dumps(
+                        [page.model_dump(mode="json") for page in pages], indent=2
+                    )
 
                 else:
                     raise ValueError(f"Unknown resource URI: {uri}")
@@ -767,7 +804,7 @@ Please provide:
                     server_version=self.settings.mcp_server_version,
                     capabilities=self.server.get_capabilities(
                         notification_options=NotificationOptions(),
-                        experimental_capabilities={}
+                        experimental_capabilities={},
                     ),
                 ),
             )

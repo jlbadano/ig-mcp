@@ -18,16 +18,52 @@ class MediaType(str, Enum):
 
 
 class InsightMetric(str, Enum):
-    """Available insight metrics."""
+    """Available insight metrics.
 
-    IMPRESSIONS = "impressions"
-    REACH = "reach"
-    LIKES = "likes"
-    COMMENTS = "comments"
-    SHARES = "shares"
-    SAVED = "saved"
-    VIDEO_VIEWS = "video_views"
-    PROFILE_VISITS = "profile_visits"
+    Media metrics follow the Instagram Graph API v27 reference for
+    ``GET /{ig-media-id}/insights``. Applicability by media type — FEED
+    (image/video/carousel post), REELS, STORY — is annotated per metric.
+    Metrics that a given media type does not support cause the API to reject
+    the whole request with error #100; ``InstagramClient.get_media_insights``
+    drops them and retries with the remaining ones until the request is
+    accepted.
+    """
+
+    # Core engagement
+    IMPRESSIONS = (
+        "impressions"  # FEED/STORY; deprecated for media created after 2024-07-02
+    )
+    REACH = "reach"  # FEED, REELS, STORY (estimated)
+    LIKES = "likes"  # FEED, REELS
+    COMMENTS = "comments"  # FEED, REELS
+    SHARES = "shares"  # FEED, REELS, STORY
+    SAVED = "saved"  # FEED, REELS
+    VIEWS = "views"  # FEED, REELS, STORY; replaces the removed "video_views"
+    # Alias kept for Python callers; Graph API no longer accepts the "video_views" name.
+    VIDEO_VIEWS = "views"
+    TOTAL_INTERACTIONS = "total_interactions"  # FEED, REELS, STORY (in development)
+    REPOSTS = "reposts"  # FEED, REELS, STORY
+
+    # Profile / follows
+    PROFILE_VISITS = "profile_visits"  # FEED, STORY
+    PROFILE_ACTIVITY = "profile_activity"  # FEED, STORY
+    FOLLOWS = "follows"  # FEED, STORY
+
+    # Reels only
+    IG_REELS_AVG_WATCH_TIME = "ig_reels_avg_watch_time"
+    IG_REELS_VIDEO_VIEW_TOTAL_TIME = "ig_reels_video_view_total_time"  # in development
+    REELS_SKIP_RATE = "reels_skip_rate"  # estimated, in development
+    CROSSPOSTED_VIEWS = "crossposted_views"  # throws if not shared to Facebook
+
+    # Crosspost / aggregated
+    FACEBOOK_VIEWS = (
+        "facebook_views"  # FEED, REELS, STORY; throws if not shared to Facebook
+    )
+    TOTAL_LIKES = "total_likes"  # documented as Facebook Login only (accepted on Unified Login, v27)
+    TOTAL_COMMENTS = "total_comments"  # documented as Facebook Login only (accepted on Unified Login, v27)
+    TOTAL_VIEWS = "total_views"  # documented as Facebook Login only (accepted on Unified Login, v27)
+
+    # Account-level metric kept for backward compatibility (not valid for media)
     WEBSITE_CLICKS = "website_clicks"
 
 
@@ -41,13 +77,20 @@ class InsightPeriod(str, Enum):
 
 
 class MediaInsight(BaseModel):
-    """Media insight data."""
+    """Media insight data - supports both value list and total_value formats.
+
+    The Graph API returns an empty data set instead of ``0`` for metrics without
+    data, so ``values`` is optional; breakdown-style metrics also return
+    ``total_value``.
+    """
 
     name: str
     period: str
-    values: List[Dict[str, Any]]
+    values: Optional[List[Dict[str, Any]]] = None
+    total_value: Optional[Dict[str, Any]] = None
     title: str
     description: str
+    id: Optional[str] = None
 
 
 class AccountInsight(BaseModel):
