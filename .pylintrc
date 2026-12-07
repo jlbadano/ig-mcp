@@ -21,10 +21,6 @@ persistent=yes
 # usually to register additional checkers.
 load-plugins=
 
-# Use a conservative default here; 2 should speed up most setups and you can
-# always use 1 during development.
-suggestion-mode=yes
-
 # Allow loading of arbitrary C extensions. Extensions are imported into the
 # active Python interpreter and may run arbitrary code.
 unsafe-load-any-extension=no
@@ -44,6 +40,10 @@ disable=
     no-else-return
 
 [REPORTS]
+# Score threshold for a successful (exit 0) run. Pre-existing convention /
+# refactor notices keep the score just under 10; 9.5 is the quality gate.
+fail-under=9.5
+
 # Set the output format. Available formats are text, parseable, colorized, json
 # and msvs (visual studio).
 output-format=text

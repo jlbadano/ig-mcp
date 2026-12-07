@@ -221,12 +221,20 @@ class InstagramMCPServer:
                                         "accounts_engaged",
                                     ],
                                 },
-                                "description": "Specific metrics to retrieve (Note: follower_count is available via get_profile_info)",
+                                "description": (
+                                    "Specific metrics to retrieve "
+                                    "(Note: follower_count is available via "
+                                    "get_profile_info)"
+                                ),
                             },
                             "period": {
                                 "type": "string",
                                 "enum": ["day", "lifetime"],
-                                "description": "Time period for insights (day for engagement metrics, lifetime for demographics)",
+                                "description": (
+                                    "Time period for insights (day for "
+                                    "engagement metrics, lifetime for "
+                                    "demographics)"
+                                ),
                                 "default": "day",
                             },
                         },

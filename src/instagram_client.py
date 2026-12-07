@@ -162,14 +162,14 @@ class InstagramClient:
             ratio = width / height
 
             # Instagram accepted ratios with tolerance
-            ACCEPTED_RATIOS = {
+            accepted_ratios = {
                 "4:5 (portrait)": (0.8, 0.78, 0.82),  # 4:5 with ±2% tolerance
                 "1:1 (square)": (1.0, 0.98, 1.02),  # 1:1 with ±2% tolerance
                 "1.91:1 (landscape)": (1.91, 1.89, 1.93),  # 1.91:1 with ±2% tolerance
             }
 
             # Check if ratio matches any accepted ratio
-            for ratio_name, (target, min_ratio, max_ratio) in ACCEPTED_RATIOS.items():
+            for ratio_name, (_target, min_ratio, max_ratio) in accepted_ratios.items():
                 if min_ratio <= ratio <= max_ratio:
                     logger.debug(
                         "Image aspect ratio valid",
@@ -662,7 +662,10 @@ class InstagramClient:
         Note: Requires instagram_manage_messages permission.
         """
         fields = "id,from,to,message,created_time,attachments"
-        params = {"fields": f"messages{{" + fields + "}}", "limit": min(limit, 100)}
+        params = {
+            "fields": "messages{" + fields + "}",
+            "limit": min(limit, 100),
+        }
 
         try:
             data = await self._make_request(
