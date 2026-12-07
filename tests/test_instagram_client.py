@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -1030,6 +1031,132 @@ class TestInstagramLoginMode:
             "me",
             params={"fields": "user_id,username,account_type"},
             use_cache=False,
+        )
+
+
+class TestTokenTools:
+    """Tests for exchange / refresh / debug token helpers."""
+
+    @pytest.mark.asyncio
+    async def test_exchange_facebook_login(self, instagram_client):
+        """Facebook Login uses fb_exchange_token on graph.facebook.com."""
+        instagram_client._oauth_get = AsyncMock(
+            return_value={
+                "access_token": "long_lived_fb",
+                "token_type": "bearer",
+                "expires_in": 5184000,
+            }
+        )
+
+        result = await instagram_client.exchange_access_token(
+            short_lived_token="short", apply_in_memory=True
+        )
+
+        assert result.access_token == "long_lived_fb"
+        assert result.applied_in_memory is True
+        assert instagram_client.access_token == "long_lived_fb"
+        url = instagram_client._oauth_get.call_args.args[0]
+        params = instagram_client._oauth_get.call_args.args[1]
+        parsed = urlparse(url)
+        assert parsed.scheme == "https"
+        assert parsed.hostname == "graph.facebook.com"
+        assert parsed.path.endswith("/oauth/access_token")
+        assert params["grant_type"] == "fb_exchange_token"
+        assert params["fb_exchange_token"] == "short"
+
+    @pytest.mark.asyncio
+    async def test_exchange_instagram_login(self, instagram_client, mock_settings):
+        """Instagram Login uses ig_exchange_token."""
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+        mock_settings.facebook_app_secret = "secret"
+        instagram_client._oauth_get = AsyncMock(
+            return_value={
+                "access_token": "long_lived_ig",
+                "token_type": "bearer",
+                "expires_in": 5184000,
+            }
+        )
+
+        result = await instagram_client.exchange_access_token(apply_in_memory=False)
+
+        assert result.access_token == "long_lived_ig"
+        assert result.applied_in_memory is False
+        assert instagram_client.access_token == "test_token"
+        url = instagram_client._oauth_get.call_args.args[0]
+        params = instagram_client._oauth_get.call_args.args[1]
+        assert url == "https://graph.instagram.com/access_token"
+        assert params["grant_type"] == "ig_exchange_token"
+        assert params["client_secret"] == "secret"
+
+    @pytest.mark.asyncio
+    async def test_refresh_instagram_login(self, instagram_client, mock_settings):
+        """ig_refresh_token refreshes and can apply in memory."""
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+        instagram_client._oauth_get = AsyncMock(
+            return_value={"access_token": "refreshed", "expires_in": 5184000}
+        )
+
+        result = await instagram_client.refresh_access_token(apply_in_memory=True)
+
+        assert result.access_token == "refreshed"
+        assert instagram_client.access_token == "refreshed"
+        assert (
+            instagram_client._oauth_get.call_args.args[0]
+            == "https://graph.instagram.com/refresh_access_token"
+        )
+
+    @pytest.mark.asyncio
+    async def test_refresh_blocked_for_facebook_login(self, instagram_client):
+        """Facebook Login must use exchange, not refresh."""
+        with pytest.raises(InstagramAPIError, match="instagram_login"):
+            await instagram_client.refresh_access_token()
+
+    @pytest.mark.asyncio
+    async def test_debug_access_token_with_app_creds(self, instagram_client):
+        """debug_token path when app id/secret present."""
+        instagram_client._oauth_get = AsyncMock(
+            return_value={
+                "data": {
+                    "app_id": "test_app_id",
+                    "is_valid": True,
+                    "scopes": ["instagram_basic"],
+                    "expires_at": 1234567890,
+                    "user_id": "user_1",
+                }
+            }
+        )
+
+        result = await instagram_client.debug_access_token()
+
+        assert result.valid is True
+        assert result.scopes == ["instagram_basic"]
+        assert result.user_id == "user_1"
+        parsed = urlparse(instagram_client._oauth_get.call_args.args[0])
+        assert parsed.scheme == "https"
+        assert parsed.hostname == "graph.facebook.com"
+        assert parsed.path.endswith("/debug_token")
+
+    @pytest.mark.asyncio
+    async def test_debug_access_token_fallback_without_secret(
+        self, instagram_client, mock_settings
+    ):
+        """Without app secret, fall back to /me validation."""
+        mock_settings.facebook_app_id = None
+        mock_settings.facebook_app_secret = None
+        instagram_client.validate_access_token = AsyncMock(
+            return_value={"valid": True, "id": "me_1"}
+        )
+
+        result = await instagram_client.debug_access_token()
+
+        assert result.valid is True
+        assert result.user_id == "me_1"
+        assert "fallback" in (result.note or "").lower() or "Limited" in (
+            result.note or ""
         )
 
 

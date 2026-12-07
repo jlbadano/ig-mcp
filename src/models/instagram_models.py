@@ -570,3 +570,32 @@ class SetMediaCommentsEnabledResponse(BaseModel):
 
 
 InstagramComment.model_rebuild()
+
+
+class TokenExchangeResponse(BaseModel):
+    """Result of exchanging or refreshing an access token."""
+
+    access_token: str
+    token_type: Optional[str] = None
+    expires_in: Optional[int] = None
+    auth_mode: str
+    applied_in_memory: bool = False
+    note: Optional[str] = None
+
+
+class DebugTokenResponse(BaseModel):
+    """Result of inspecting an access token."""
+
+    valid: bool
+    auth_mode: str
+    app_id: Optional[str] = None
+    application: Optional[str] = None
+    user_id: Optional[str] = None
+    scopes: Optional[List[str]] = None
+    expires_at: Optional[int] = None
+    data_access_expires_at: Optional[int] = None
+    issued_at: Optional[int] = None
+    type: Optional[str] = None
+    error: Optional[Dict[str, Any]] = None
+    raw: Optional[Dict[str, Any]] = None
+    note: Optional[str] = None
