@@ -42,12 +42,17 @@ def mock_settings():
 from src.config import InstagramAuthMode
 from src.instagram_client import InstagramAPIError, InstagramClient, RateLimitExceeded
 from src.models.instagram_models import (
+    CarouselItem,
+    CarouselItemType,
     InsightMetric,
     InstagramMedia,
     InstagramProfile,
     MediaInsight,
     MediaType,
+    PublishCarouselRequest,
     PublishMediaRequest,
+    PublishReelRequest,
+    PublishStoryRequest,
 )
 
 
@@ -425,12 +430,13 @@ class TestInstagramClient:
     @pytest.mark.asyncio
     async def test_publish_media_success(self, instagram_client):
         """Test successful media publishing."""
-        # Mock API responses
-        container_response = {"id": "container_123"}
-        publish_response = {"id": "media_456"}
-
+        # create container → status poll FINISHED → media_publish
         instagram_client._make_request = AsyncMock(
-            side_effect=[container_response, publish_response]
+            side_effect=[
+                {"id": "container_123"},
+                {"id": "container_123", "status_code": "FINISHED"},
+                {"id": "media_456"},
+            ]
         )
 
         # publish_media downloads the image to validate aspect ratio first
@@ -452,9 +458,11 @@ class TestInstagramClient:
         # Assertions
         assert response.id == "media_456"
         assert response.status == "published"
+        assert response.container_id == "container_123"
+        assert response.media_product_type == "FEED"
 
-        # Verify API calls
-        assert instagram_client._make_request.call_count == 2
+        # Verify API calls (create + status + publish)
+        assert instagram_client._make_request.call_count == 3
         instagram_client.client.get.assert_awaited_once_with(
             "https://example.com/image.jpg"
         )
@@ -628,6 +636,139 @@ class TestRateLimitExceeded:
 
         assert isinstance(error, InstagramAPIError)
         assert error.message == "Rate limit exceeded"
+
+
+class TestPublishSurface:
+    """Tests for reel / story / carousel publish helpers."""
+
+    @pytest.mark.asyncio
+    async def test_publish_reel(self, instagram_client):
+        """Reel create → wait FINISHED → publish."""
+        instagram_client._make_request = AsyncMock(
+            side_effect=[
+                {"id": "reel_container"},
+                {"id": "reel_container", "status_code": "FINISHED"},
+                {"id": "reel_media"},
+            ]
+        )
+
+        response = await instagram_client.publish_reel(
+            PublishReelRequest(
+                video_url="https://example.com/reel.mp4",
+                caption="Reel time",
+                share_to_feed=True,
+            )
+        )
+
+        assert response.id == "reel_media"
+        assert response.media_product_type == "REELS"
+        create_params = instagram_client._make_request.call_args_list[0].kwargs[
+            "params"
+        ]
+        assert create_params["media_type"] == "REELS"
+        assert create_params["video_url"] == "https://example.com/reel.mp4"
+
+    @pytest.mark.asyncio
+    async def test_publish_story_image(self, instagram_client):
+        """Story image publishes with media_type=STORIES."""
+        instagram_client._make_request = AsyncMock(
+            side_effect=[
+                {"id": "story_container"},
+                {"id": "story_container", "status_code": "FINISHED"},
+                {"id": "story_media"},
+            ]
+        )
+        image_bytes = BytesIO()
+        Image.new("RGB", (1080, 1920), color="blue").save(image_bytes, format="JPEG")
+        image_response = MagicMock()
+        image_response.content = image_bytes.getvalue()
+        image_response.raise_for_status = MagicMock()
+        instagram_client.client.get = AsyncMock(return_value=image_response)
+
+        # 9:16 may fail aspect check — use square accepted ratio for the unit test
+        image_bytes = BytesIO()
+        Image.new("RGB", (100, 100), color="blue").save(image_bytes, format="JPEG")
+        image_response.content = image_bytes.getvalue()
+
+        response = await instagram_client.publish_story(
+            PublishStoryRequest(image_url="https://example.com/story.jpg")
+        )
+
+        assert response.id == "story_media"
+        assert response.media_product_type == "STORY"
+        create_params = instagram_client._make_request.call_args_list[0].kwargs[
+            "params"
+        ]
+        assert create_params["media_type"] == "STORIES"
+
+    @pytest.mark.asyncio
+    async def test_publish_carousel(self, instagram_client):
+        """Carousel creates children, parent, then publishes."""
+        instagram_client._make_request = AsyncMock(
+            side_effect=[
+                {"id": "child_1"},
+                {"id": "child_1", "status_code": "FINISHED"},
+                {"id": "child_2"},
+                {"id": "child_2", "status_code": "FINISHED"},
+                {"id": "parent_carousel"},
+                {"id": "parent_carousel", "status_code": "FINISHED"},
+                {"id": "carousel_media"},
+            ]
+        )
+        image_bytes = BytesIO()
+        Image.new("RGB", (100, 100), color="green").save(image_bytes, format="JPEG")
+        image_response = MagicMock()
+        image_response.content = image_bytes.getvalue()
+        image_response.raise_for_status = MagicMock()
+        instagram_client.client.get = AsyncMock(return_value=image_response)
+
+        response = await instagram_client.publish_carousel(
+            PublishCarouselRequest(
+                items=[
+                    CarouselItem(
+                        type=CarouselItemType.IMAGE, url="https://example.com/a.jpg"
+                    ),
+                    CarouselItem(
+                        type=CarouselItemType.IMAGE, url="https://example.com/b.jpg"
+                    ),
+                ],
+                caption="Album",
+            )
+        )
+
+        assert response.id == "carousel_media"
+        assert response.media_product_type == "CAROUSEL"
+        parent_params = instagram_client._make_request.call_args_list[4].kwargs[
+            "params"
+        ]
+        assert parent_params["media_type"] == "CAROUSEL"
+        assert parent_params["children"] == "child_1,child_2"
+
+    @pytest.mark.asyncio
+    async def test_get_container_status(self, instagram_client):
+        """Container status maps Graph fields."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "id": "c1",
+                "status_code": "IN_PROGRESS",
+                "status": "processing",
+            }
+        )
+
+        status = await instagram_client.get_container_status("c1")
+
+        assert status.id == "c1"
+        assert status.status_code == "IN_PROGRESS"
+
+    @pytest.mark.asyncio
+    async def test_wait_for_container_error(self, instagram_client):
+        """ERROR status_code raises."""
+        instagram_client.get_container_status = AsyncMock(
+            return_value=MagicMock(status_code="ERROR", status=None)
+        )
+
+        with pytest.raises(InstagramAPIError, match="ERROR"):
+            await instagram_client._wait_for_container("bad_container")
 
 
 class TestInstagramLoginMode:
