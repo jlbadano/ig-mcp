@@ -42,14 +42,15 @@ All tests are now **PASSING** successfully!
 
 ### MCP Features Implemented
 
-#### Tools (7 tools)
-- ✅ `get_profile_info` - Retrieve Instagram business profile
-- ✅ `get_media_posts` - Fetch recent posts with engagement metrics
-- ✅ `get_media_insights` - Get detailed analytics for posts
-- ✅ `publish_media` - Upload and publish images/videos
-- ✅ `get_account_pages` - List connected Facebook pages
-- ✅ `get_account_insights` - Account-level analytics
-- ✅ `validate_access_token` - Check API credentials
+#### Tools (core Instagram surface — see README for full list)
+- ✅ Profile / media / insights: `get_profile_info`, `get_media_posts`, `get_media_insights`, `get_account_insights`
+- ✅ Publish: `publish_media`, `publish_reel`, `publish_story`, `publish_carousel`, `get_container_status`
+- ✅ Comments: `get_media_comments`, `get_comment`, `get_comment_replies`, `reply_to_comment`, `hide_comment`, `delete_comment`, `set_media_comments_enabled`
+- ✅ Auth / tokens: `validate_access_token`, `exchange_access_token`, `refresh_access_token`, `debug_access_token`
+- ✅ Hashtags (Facebook Login only): `search_hashtag`, `get_hashtag_recent_media`, `get_hashtag_top_media`
+- ✅ Pages / DMs: `get_account_pages` (FB Login), `get_conversations`, `get_conversation_messages`, `send_dm`
+- ✅ Hybrid auth: `INSTAGRAM_AUTH_MODE=facebook_login|instagram_login`
+- ✅ Optional transport: `MCP_TRANSPORT=stdio|streamable_http`
 
 #### Resources (4 resources)
 - ✅ `instagram://profile` - Current profile information
