@@ -16,6 +16,8 @@ class TestInsightMetrics:
         """The removed video_views metric must be gone and views must exist."""
         assert InsightMetric.VIEWS.value == "views"
         assert "video_views" not in {metric.value for metric in InsightMetric}
+        # Python alias retained; enum value is still "views" for the API.
+        assert InsightMetric.VIDEO_VIEWS is InsightMetric.VIEWS
 
     def test_media_insight_tool_enum_matches_model(self):
         """Tool schema enum equals the enum values minus account-level metrics."""

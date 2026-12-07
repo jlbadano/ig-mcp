@@ -30,13 +30,17 @@ class InsightMetric(str, Enum):
     """
 
     # Core engagement
-    IMPRESSIONS = "impressions"  # FEED/STORY; deprecated for media created after 2024-07-02
+    IMPRESSIONS = (
+        "impressions"  # FEED/STORY; deprecated for media created after 2024-07-02
+    )
     REACH = "reach"  # FEED, REELS, STORY (estimated)
     LIKES = "likes"  # FEED, REELS
     COMMENTS = "comments"  # FEED, REELS
     SHARES = "shares"  # FEED, REELS, STORY
     SAVED = "saved"  # FEED, REELS
     VIEWS = "views"  # FEED, REELS, STORY; replaces the removed "video_views"
+    # Alias kept for Python callers; Graph API no longer accepts the "video_views" name.
+    VIDEO_VIEWS = "views"
     TOTAL_INTERACTIONS = "total_interactions"  # FEED, REELS, STORY (in development)
     REPOSTS = "reposts"  # FEED, REELS, STORY
 
@@ -52,7 +56,9 @@ class InsightMetric(str, Enum):
     CROSSPOSTED_VIEWS = "crossposted_views"  # throws if not shared to Facebook
 
     # Crosspost / aggregated
-    FACEBOOK_VIEWS = "facebook_views"  # FEED, REELS, STORY; throws if not shared to Facebook
+    FACEBOOK_VIEWS = (
+        "facebook_views"  # FEED, REELS, STORY; throws if not shared to Facebook
+    )
     TOTAL_LIKES = "total_likes"  # documented as Facebook Login only (accepted on Unified Login, v27)
     TOTAL_COMMENTS = "total_comments"  # documented as Facebook Login only (accepted on Unified Login, v27)
     TOTAL_VIEWS = "total_views"  # documented as Facebook Login only (accepted on Unified Login, v27)

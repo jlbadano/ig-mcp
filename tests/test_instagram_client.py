@@ -4,10 +4,12 @@ Unit tests for Instagram API client.
 
 import asyncio
 from datetime import datetime
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from PIL import Image
 
 
 # Mock the settings before importing the client
@@ -178,7 +180,11 @@ class TestInstagramClient:
 
         await instagram_client.get_media_insights(
             "test_media_id",
-            [InsightMetric.VIEWS, InsightMetric.REACH, InsightMetric.TOTAL_INTERACTIONS],
+            [
+                InsightMetric.VIEWS,
+                InsightMetric.REACH,
+                InsightMetric.TOTAL_INTERACTIONS,
+            ],
         )
 
         instagram_client._make_request.assert_called_once_with(
@@ -256,7 +262,11 @@ class TestInstagramClient:
 
         insights = await instagram_client.get_media_insights(
             "test_media_id",
-            [InsightMetric.REACH, InsightMetric.IG_REELS_AVG_WATCH_TIME, InsightMetric.VIEWS],
+            [
+                InsightMetric.REACH,
+                InsightMetric.IG_REELS_AVG_WATCH_TIME,
+                InsightMetric.VIEWS,
+            ],
         )
 
         assert [insight.name for insight in insights] == ["views"]
@@ -303,6 +313,7 @@ class TestInstagramClient:
         self, instagram_client
     ):
         """Defensive: if the API names one unsupported metric per rejection, every round shrinks the list."""
+
         def unsupported(metric: str) -> InstagramAPIError:
             return InstagramAPIError(
                 f"(#100) The Media Insights API does not support the {metric} "
@@ -406,6 +417,14 @@ class TestInstagramClient:
             side_effect=[container_response, publish_response]
         )
 
+        # publish_media downloads the image to validate aspect ratio first
+        image_bytes = BytesIO()
+        Image.new("RGB", (100, 100), color="red").save(image_bytes, format="PNG")
+        image_response = MagicMock()
+        image_response.content = image_bytes.getvalue()
+        image_response.raise_for_status = MagicMock()
+        instagram_client.client.get = AsyncMock(return_value=image_response)
+
         # Create publish request
         request = PublishMediaRequest(
             image_url="https://example.com/image.jpg", caption="Test caption"
@@ -420,6 +439,9 @@ class TestInstagramClient:
 
         # Verify API calls
         assert instagram_client._make_request.call_count == 2
+        instagram_client.client.get.assert_awaited_once_with(
+            "https://example.com/image.jpg"
+        )
 
     @pytest.mark.asyncio
     async def test_validate_access_token_success(self, instagram_client):
