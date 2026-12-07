@@ -20,9 +20,12 @@ from .models.instagram_models import (
     AccountInsight,
     CarouselItemType,
     ContainerStatus,
+    DeleteCommentResponse,
     FacebookPage,
+    HideCommentResponse,
     InsightMetric,
     InsightPeriod,
+    InstagramComment,
     InstagramConversation,
     InstagramMedia,
     InstagramMessage,
@@ -34,8 +37,11 @@ from .models.instagram_models import (
     PublishReelRequest,
     PublishStoryRequest,
     RateLimitInfo,
+    ReplyToCommentRequest,
+    ReplyToCommentResponse,
     SendDMRequest,
     SendDMResponse,
+    SetMediaCommentsEnabledResponse,
 )
 
 # Container processing budgets (seconds). Meta recommends polling about once
@@ -202,6 +208,19 @@ class InstagramClient:
             "\n📖 See INSTAGRAM_DM_SETUP.md for the complete approval process."
         )
 
+    def _comments_permission_hint(self) -> str:
+        """Permission hint for comment moderation errors."""
+        if self.settings.is_instagram_login:
+            return (
+                "\n\n⚠️  Comment tools need instagram_business_manage_comments "
+                "(plus instagram_business_basic). Request it on your Instagram "
+                "Login Meta app."
+            )
+        return (
+            "\n\n⚠️  Comment tools need instagram_manage_comments "
+            "(and typically pages_read_engagement) on your Facebook Login app."
+        )
+
     def _get_cache_key(self, endpoint: str, params: Dict[str, Any]) -> str:
         """Generate cache key for request."""
         param_str = urlencode(sorted(params.items()))
@@ -354,13 +373,16 @@ class InstagramClient:
                     params=params,
                 )
 
-                if method.upper() == "GET":
+                method_upper = method.upper()
+                if method_upper == "GET":
                     response = await self.client.get(url, params=params)
-                elif method.upper() == "POST":
+                elif method_upper == "POST":
                     if data:
                         response = await self.client.post(url, params=params, json=data)
                     else:
                         response = await self.client.post(url, params=params)
+                elif method_upper == "DELETE":
+                    response = await self.client.delete(url, params=params)
                 else:
                     raise ValueError(f"Unsupported HTTP method: {method}")
 
@@ -571,6 +593,231 @@ class InstagramClient:
                 "Failed to get media insights", error=str(e), media_id=media_id
             )
             raise InstagramAPIError(f"Failed to get media insights: {str(e)}")
+
+    # Default fields for comment list / get (username needs manage_comments).
+    _COMMENT_FIELDS = (
+        "id,text,timestamp,username,like_count,hidden,parent_id,"
+        "from{id,username},media{id,media_product_type}"
+    )
+
+    async def get_media_comments(
+        self,
+        media_id: str,
+        *,
+        limit: int = 25,
+        after: Optional[str] = None,
+    ) -> List[InstagramComment]:
+        """List comments on an IG Media object."""
+        params: Dict[str, Any] = {
+            "fields": self._COMMENT_FIELDS,
+            "limit": min(max(limit, 1), 100),
+        }
+        if after:
+            params["after"] = after
+
+        try:
+            data = await self._make_request(
+                "GET",
+                f"{media_id}/comments",
+                params=params,
+                use_cache=False,
+            )
+            return [InstagramComment(**item) for item in data.get("data", [])]
+        except InstagramAPIError as e:
+            raise InstagramAPIError(
+                f"Failed to get media comments: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to get media comments", error=str(e), media_id=media_id
+            )
+            raise InstagramAPIError(f"Failed to get media comments: {str(e)}")
+
+    async def get_comment(
+        self, comment_id: str, *, include_replies: bool = False
+    ) -> InstagramComment:
+        """Get a single IG Comment by id."""
+        fields = self._COMMENT_FIELDS
+        if include_replies:
+            fields = f"{fields},replies{{{self._COMMENT_FIELDS}}}"
+
+        try:
+            data = await self._make_request(
+                "GET",
+                comment_id,
+                params={"fields": fields},
+                use_cache=False,
+            )
+            return InstagramComment(**data)
+        except InstagramAPIError as e:
+            raise InstagramAPIError(
+                f"Failed to get comment: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error("Failed to get comment", error=str(e), comment_id=comment_id)
+            raise InstagramAPIError(f"Failed to get comment: {str(e)}")
+
+    async def get_comment_replies(
+        self,
+        comment_id: str,
+        *,
+        limit: int = 25,
+        after: Optional[str] = None,
+    ) -> List[InstagramComment]:
+        """List replies on an IG Comment."""
+        params: Dict[str, Any] = {
+            "fields": self._COMMENT_FIELDS,
+            "limit": min(max(limit, 1), 100),
+        }
+        if after:
+            params["after"] = after
+
+        try:
+            data = await self._make_request(
+                "GET",
+                f"{comment_id}/replies",
+                params=params,
+                use_cache=False,
+            )
+            return [InstagramComment(**item) for item in data.get("data", [])]
+        except InstagramAPIError as e:
+            raise InstagramAPIError(
+                f"Failed to get comment replies: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to get comment replies", error=str(e), comment_id=comment_id
+            )
+            raise InstagramAPIError(f"Failed to get comment replies: {str(e)}")
+
+    async def reply_to_comment(
+        self, request: ReplyToCommentRequest
+    ) -> ReplyToCommentResponse:
+        """Reply to an IG Comment (creates a child comment)."""
+        try:
+            data = await self._make_request(
+                "POST",
+                f"{request.comment_id}/replies",
+                data={"message": request.message},
+                use_cache=False,
+            )
+            reply_id = data.get("id")
+            if not reply_id:
+                raise InstagramAPIError("Reply succeeded but no comment id returned")
+            return ReplyToCommentResponse(
+                id=str(reply_id), parent_id=request.comment_id
+            )
+        except InstagramAPIError as e:
+            if "Reply succeeded" in e.message:
+                raise
+            raise InstagramAPIError(
+                f"Failed to reply to comment: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to reply to comment",
+                error=str(e),
+                comment_id=request.comment_id,
+            )
+            raise InstagramAPIError(f"Failed to reply to comment: {str(e)}")
+
+    async def hide_comment(
+        self, comment_id: str, *, hide: bool = True
+    ) -> HideCommentResponse:
+        """Hide or unhide an IG Comment (media owner only)."""
+        try:
+            data = await self._make_request(
+                "POST",
+                comment_id,
+                params={"hide": "true" if hide else "false"},
+                use_cache=False,
+            )
+            success = bool(data.get("success", True))
+            return HideCommentResponse(
+                success=success, comment_id=comment_id, hidden=hide
+            )
+        except InstagramAPIError as e:
+            raise InstagramAPIError(
+                f"Failed to {'hide' if hide else 'unhide'} comment: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to hide/unhide comment",
+                error=str(e),
+                comment_id=comment_id,
+                hide=hide,
+            )
+            raise InstagramAPIError(f"Failed to hide/unhide comment: {str(e)}")
+
+    async def delete_comment(self, comment_id: str) -> DeleteCommentResponse:
+        """Delete an IG Comment (media owner only; irreversible)."""
+        try:
+            data = await self._make_request(
+                "DELETE",
+                comment_id,
+                use_cache=False,
+            )
+            success = bool(data.get("success", True))
+            return DeleteCommentResponse(success=success, comment_id=comment_id)
+        except InstagramAPIError as e:
+            raise InstagramAPIError(
+                f"Failed to delete comment: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to delete comment", error=str(e), comment_id=comment_id
+            )
+            raise InstagramAPIError(f"Failed to delete comment: {str(e)}")
+
+    async def set_media_comments_enabled(
+        self, media_id: str, *, comment_enabled: bool
+    ) -> SetMediaCommentsEnabledResponse:
+        """Enable or disable comments on an IG Media object."""
+        try:
+            data = await self._make_request(
+                "POST",
+                media_id,
+                params={"comment_enabled": "true" if comment_enabled else "false"},
+                use_cache=False,
+            )
+            success = bool(data.get("success", True))
+            return SetMediaCommentsEnabledResponse(
+                success=success,
+                media_id=media_id,
+                comment_enabled=comment_enabled,
+            )
+        except InstagramAPIError as e:
+            raise InstagramAPIError(
+                f"Failed to set media comment_enabled: {e.message}"
+                f"{self._comments_permission_hint()}",
+                e.error_code,
+                e.error_subcode,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to set media comments enabled",
+                error=str(e),
+                media_id=media_id,
+            )
+            raise InstagramAPIError(f"Failed to set media comments enabled: {str(e)}")
 
     async def get_container_status(self, container_id: str) -> ContainerStatus:
         """Check media container processing status."""

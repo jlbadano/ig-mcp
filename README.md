@@ -21,6 +21,11 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - **Publish Story**: 24h Story (image or video)
 - **Publish Carousel**: Album of 2–10 images/videos
 - **Get Container Status**: Poll media container processing (`FINISHED` / `IN_PROGRESS` / …)
+- **Get Media Comments** / **Get Comment** / **Get Comment Replies**: Read comments on posts
+- **Reply To Comment**: Public reply under a comment
+- **Hide Comment**: Hide or unhide a comment (media owner)
+- **Delete Comment**: Permanently delete a comment (media owner)
+- **Set Media Comments Enabled**: Turn comments on/off for a post
 - **Get Account Pages**: List Facebook pages connected to the account (Facebook Login only)
 - **Get Conversations**: List Instagram DM conversations (requires messaging permission / often Advanced Access)
 - **Get Conversation Messages**: Read messages from specific conversations

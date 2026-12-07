@@ -53,6 +53,7 @@ from src.models.instagram_models import (
     PublishMediaRequest,
     PublishReelRequest,
     PublishStoryRequest,
+    ReplyToCommentRequest,
 )
 
 
@@ -769,6 +770,156 @@ class TestPublishSurface:
 
         with pytest.raises(InstagramAPIError, match="ERROR"):
             await instagram_client._wait_for_container("bad_container")
+
+
+class TestCommentModeration:
+    """Tests for comment list / reply / hide / delete helpers."""
+
+    @pytest.mark.asyncio
+    async def test_get_media_comments(self, instagram_client):
+        """Lists comments with Graph +0000 timestamps."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        "id": "c1",
+                        "text": "Nice!",
+                        "timestamp": "2024-05-19T23:27:28+0000",
+                        "username": "fan",
+                        "like_count": 2,
+                        "hidden": False,
+                        "from": {"id": "u1", "username": "fan"},
+                    }
+                ]
+            }
+        )
+
+        comments = await instagram_client.get_media_comments("media_1", limit=10)
+
+        assert len(comments) == 1
+        assert comments[0].id == "c1"
+        assert comments[0].text == "Nice!"
+        assert comments[0].from_.username == "fan"
+        call = instagram_client._make_request.call_args
+        assert call.args[0] == "GET"
+        assert call.args[1] == "media_1/comments"
+
+    @pytest.mark.asyncio
+    async def test_get_comment_with_replies(self, instagram_client):
+        """Single comment can expand replies edge."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "id": "c1",
+                "text": "Parent",
+                "timestamp": "2024-05-19T23:27:28+0000",
+                "replies": {
+                    "data": [
+                        {
+                            "id": "r1",
+                            "text": "Child",
+                            "timestamp": "2024-05-19T23:28:00+0000",
+                            "parent_id": "c1",
+                        }
+                    ]
+                },
+            }
+        )
+
+        comment = await instagram_client.get_comment("c1", include_replies=True)
+
+        assert comment.id == "c1"
+        assert comment.replies is not None
+        assert comment.replies[0].id == "r1"
+        fields = instagram_client._make_request.call_args.kwargs["params"]["fields"]
+        assert "replies{" in fields
+
+    @pytest.mark.asyncio
+    async def test_reply_to_comment(self, instagram_client):
+        """Reply posts message to /replies."""
+        instagram_client._make_request = AsyncMock(return_value={"id": "reply_9"})
+
+        response = await instagram_client.reply_to_comment(
+            ReplyToCommentRequest(comment_id="c1", message="Thanks!")
+        )
+
+        assert response.id == "reply_9"
+        assert response.parent_id == "c1"
+        call = instagram_client._make_request.call_args
+        assert call.args[0] == "POST"
+        assert call.args[1] == "c1/replies"
+        assert call.kwargs["data"] == {"message": "Thanks!"}
+
+    @pytest.mark.asyncio
+    async def test_hide_and_unhide_comment(self, instagram_client):
+        """Hide toggles the hide query param."""
+        instagram_client._make_request = AsyncMock(return_value={"success": True})
+
+        hidden = await instagram_client.hide_comment("c1", hide=True)
+        assert hidden.hidden is True
+        assert (
+            instagram_client._make_request.call_args.kwargs["params"]["hide"] == "true"
+        )
+
+        shown = await instagram_client.hide_comment("c1", hide=False)
+        assert shown.hidden is False
+        assert (
+            instagram_client._make_request.call_args.kwargs["params"]["hide"] == "false"
+        )
+
+    @pytest.mark.asyncio
+    async def test_delete_comment_uses_delete(self, instagram_client):
+        """Delete uses HTTP DELETE."""
+        instagram_client._make_request = AsyncMock(return_value={"success": True})
+
+        result = await instagram_client.delete_comment("c1")
+
+        assert result.success is True
+        assert result.comment_id == "c1"
+        assert instagram_client._make_request.call_args.args[0] == "DELETE"
+        assert instagram_client._make_request.call_args.args[1] == "c1"
+
+    @pytest.mark.asyncio
+    async def test_set_media_comments_enabled(self, instagram_client):
+        """Toggle comment_enabled on media."""
+        instagram_client._make_request = AsyncMock(return_value={"success": True})
+
+        result = await instagram_client.set_media_comments_enabled(
+            "media_1", comment_enabled=False
+        )
+
+        assert result.comment_enabled is False
+        params = instagram_client._make_request.call_args.kwargs["params"]
+        assert params["comment_enabled"] == "false"
+
+    @pytest.mark.asyncio
+    async def test_make_request_supports_delete(self, instagram_client):
+        """_make_request wires DELETE to httpx.delete."""
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"success": True}
+        instagram_client.client.delete = AsyncMock(return_value=mock_response)
+
+        data = await instagram_client._make_request("DELETE", "c1", use_cache=False)
+
+        assert data == {"success": True}
+        instagram_client.client.delete.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_comment_permission_hint_instagram_login(
+        self, instagram_client, mock_settings
+    ):
+        """Instagram Login errors mention business manage_comments."""
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        instagram_client._make_request = AsyncMock(
+            side_effect=InstagramAPIError("(#10) permission denied", 10)
+        )
+
+        with pytest.raises(
+            InstagramAPIError, match="instagram_business_manage_comments"
+        ):
+            await instagram_client.get_media_comments("media_1")
 
 
 class TestInstagramLoginMode:
