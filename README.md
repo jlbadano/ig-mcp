@@ -46,6 +46,10 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - **Content Strategy**: Template for generating content recommendations
 - **Hashtag Analysis**: Prompt for hashtag performance evaluation
 
+### 🚚 Transports
+- **stdio** (default): Claude Desktop / local MCP clients (`MCP_TRANSPORT=stdio`)
+- **Streamable HTTP** (optional): `MCP_TRANSPORT=streamable_http` binds `127.0.0.1:8000/mcp` by default with DNS-rebinding protection. Non-loopback binds require `MCP_HTTP_ALLOW_REMOTE=true` and a reverse proxy with auth — do not expose bare.
+
 ## Prerequisites
 
 1. **Instagram professional account** (Business or Creator)

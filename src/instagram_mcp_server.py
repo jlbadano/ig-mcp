@@ -1524,17 +1524,10 @@ Please provide:
                 logger.error("Prompt generation error", prompt=name, error=str(e))
                 return f"Error generating prompt: {str(e)}"
 
-    async def run(self):
-        """Run the MCP server."""
-        logger.info(
-            "Starting Instagram MCP Server", version=self.settings.mcp_server_version
-        )
-
-        # Initialize Instagram client
+    async def _validate_token_on_startup(self) -> None:
+        """Validate Instagram access token before serving traffic."""
         global instagram_client
         instagram_client = InstagramClient()
-
-        # Validate access token on startup
         try:
             token_status = await instagram_client.validate_access_token()
             if not token_status.get("valid"):
@@ -1548,7 +1541,8 @@ Please provide:
             logger.error("Failed to validate access token", error=str(e))
             sys.exit(1)
 
-        # Run the server
+    async def _run_stdio(self) -> None:
+        """Serve MCP over stdio (default for Claude Desktop / local agents)."""
         async with stdio_server() as (read_stream, write_stream):
             await self.server.run(
                 read_stream,
@@ -1562,6 +1556,60 @@ Please provide:
                     ),
                 ),
             )
+
+    async def _run_streamable_http(self) -> None:
+        """Serve MCP over Streamable HTTP (loopback by default)."""
+        import uvicorn
+
+        host = self.settings.mcp_http_host
+        port = self.settings.mcp_http_port
+        path = self.settings.mcp_http_path
+
+        if self.settings.mcp_http_allow_remote and host not in (
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        ):
+            logger.warning(
+                "streamable_http bound to non-loopback host without built-in auth; "
+                "put a reverse proxy with authentication in front",
+                host=host,
+                port=port,
+            )
+
+        app = self.server.streamable_http_app(
+            streamable_http_path=path,
+            host=host,
+        )
+        config = uvicorn.Config(
+            app,
+            host=host,
+            port=port,
+            log_level=self.settings.log_level.lower(),
+        )
+        server = uvicorn.Server(config)
+        logger.info(
+            "Instagram MCP Streamable HTTP listening",
+            url=f"http://{host}:{port}{path}",
+            transport="streamable_http",
+        )
+        await server.serve()
+
+    async def run(self):
+        """Run the MCP server (stdio or streamable_http)."""
+        transport = self.settings.mcp_transport
+        logger.info(
+            "Starting Instagram MCP Server",
+            version=self.settings.mcp_server_version,
+            transport=transport,
+        )
+
+        await self._validate_token_on_startup()
+
+        if transport == "streamable_http":
+            await self._run_streamable_http()
+        else:
+            await self._run_stdio()
 
 
 async def main():

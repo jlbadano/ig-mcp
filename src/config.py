@@ -114,7 +114,23 @@ class InstagramMCPSettings(BaseSettings):
     # MCP Server Configuration
     mcp_server_name: str = Field("instagram-mcp-server", description="MCP server name")
     mcp_server_version: str = Field("1.0.0", description="MCP server version")
-    mcp_transport: str = Field("stdio", description="MCP transport")
+    mcp_transport: str = Field(
+        "stdio",
+        description="MCP transport: stdio (default) or streamable_http",
+    )
+    mcp_http_host: str = Field(
+        "127.0.0.1",
+        description="Bind host for streamable_http (default loopback only)",
+    )
+    mcp_http_port: int = Field(8000, description="Bind port for streamable_http")
+    mcp_http_path: str = Field("/mcp", description="URL path for streamable_http")
+    mcp_http_allow_remote: bool = Field(
+        False,
+        description=(
+            "Allow binding streamable_http to a non-loopback host. "
+            "Requires a reverse proxy with auth; do not expose bare."
+        ),
+    )
 
     # Optional: Database Configuration
     database_url: Optional[str] = Field(
@@ -177,6 +193,46 @@ class InstagramMCPSettings(BaseSettings):
         if not v.startswith("v"):
             raise ValueError("API version must start with 'v' (e.g., 'v19.0')")
         return v
+
+    @field_validator("mcp_transport", mode="before")
+    @classmethod
+    def normalize_mcp_transport(cls, v):
+        """Normalize transport aliases."""
+        if isinstance(v, str):
+            normalized = v.strip().lower().replace("-", "_")
+            aliases = {
+                "http": "streamable_http",
+                "streamablehttp": "streamable_http",
+                "sse": "streamable_http",
+            }
+            return aliases.get(normalized, normalized)
+        return v
+
+    @model_validator(mode="after")
+    def validate_mcp_transport_settings(self):
+        """Validate transport choice and HTTP bind safety."""
+        allowed = {"stdio", "streamable_http"}
+        if self.mcp_transport not in allowed:
+            raise ValueError(
+                f"mcp_transport must be one of {sorted(allowed)} "
+                f"(got {self.mcp_transport!r})"
+            )
+
+        if self.mcp_transport == "streamable_http":
+            loopback = {"127.0.0.1", "localhost", "::1"}
+            if self.mcp_http_host not in loopback and not self.mcp_http_allow_remote:
+                raise ValueError(
+                    "streamable_http defaults to loopback only "
+                    f"(got host={self.mcp_http_host!r}). Set "
+                    "MCP_HTTP_ALLOW_REMOTE=true to bind elsewhere, and put a "
+                    "reverse proxy with authentication in front."
+                )
+            if not (1 <= self.mcp_http_port <= 65535):
+                raise ValueError("mcp_http_port must be between 1 and 65535")
+            if not self.mcp_http_path.startswith("/"):
+                raise ValueError("mcp_http_path must start with '/'")
+
+        return self
 
     @model_validator(mode="after")
     def validate_auth_mode_requirements(self):

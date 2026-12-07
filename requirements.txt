@@ -6,6 +6,10 @@ fastmcp>=0.1.0
 httpx>=0.25.0
 requests>=2.31.0
 
+# Optional Streamable HTTP MCP transport (MCP_TRANSPORT=streamable_http)
+uvicorn>=0.27.0
+starlette>=0.36.0
+
 # Environment and configuration
 python-dotenv>=1.0.0
 pydantic>=2.5.0
