@@ -16,7 +16,11 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - **Get Profile Info**: Retrieve Instagram business profile details
 - **Get Media Posts**: Fetch recent posts from an Instagram account
 - **Get Media Insights**: Retrieve engagement metrics for specific posts
-- **Publish Media**: Upload and publish images/videos to Instagram
+- **Publish Media**: Feed photo (or video as Reel shared to feed) with aspect-ratio checks
+- **Publish Reel**: Short-form Reel with optional cover / share_to_feed
+- **Publish Story**: 24h Story (image or video)
+- **Publish Carousel**: Album of 2–10 images/videos
+- **Get Container Status**: Poll media container processing (`FINISHED` / `IN_PROGRESS` / …)
 - **Get Account Pages**: List Facebook pages connected to the account (Facebook Login only)
 - **Get Conversations**: List Instagram DM conversations (requires messaging permission / often Advanced Access)
 - **Get Conversation Messages**: Read messages from specific conversations

@@ -25,7 +25,10 @@ from .models.instagram_models import (
     InsightMetric,
     InsightPeriod,
     MCPToolResult,
+    PublishCarouselRequest,
     PublishMediaRequest,
+    PublishReelRequest,
+    PublishStoryRequest,
 )
 
 # Configure logging
@@ -150,9 +153,10 @@ class InstagramMCPServer:
                 Tool(
                     name="publish_media",
                     description=(
-                        "Upload and publish an image or video to Instagram "
-                        "with caption and optional location. Exactly one of "
-                        "image_url or video_url must be provided."
+                        "Publish a feed photo, or a video as a Reel shared to feed. "
+                        "For Reels-specific options use publish_reel; for Stories use "
+                        "publish_story; for albums use publish_carousel. "
+                        "Images are aspect-ratio validated before upload."
                     ),
                     inputSchema={
                         "type": "object",
@@ -161,8 +165,7 @@ class InstagramMCPServer:
                                 "type": "string",
                                 "format": "uri",
                                 "description": (
-                                    "URL of the image to publish "
-                                    "(must be publicly accessible). "
+                                    "Public HTTPS URL of the image (JPEG preferred). "
                                     "Required unless video_url is given."
                                 ),
                             },
@@ -170,14 +173,14 @@ class InstagramMCPServer:
                                 "type": "string",
                                 "format": "uri",
                                 "description": (
-                                    "URL of the video to publish "
-                                    "(must be publicly accessible). "
-                                    "Required unless image_url is given."
+                                    "Public HTTPS URL of the video (published as "
+                                    "REELS with share_to_feed). Required unless "
+                                    "image_url is given."
                                 ),
                             },
                             "caption": {
                                 "type": "string",
-                                "description": "Caption for the post (optional)",
+                                "description": "Caption for the post (optional, max 2200)",
                             },
                             "location_id": {
                                 "type": "string",
@@ -185,7 +188,161 @@ class InstagramMCPServer:
                                     "Facebook location ID for geotagging (optional)"
                                 ),
                             },
+                            "alt_text": {
+                                "type": "string",
+                                "description": "Alt text for image accessibility (optional)",
+                            },
                         },
+                    },
+                ),
+                Tool(
+                    name="publish_reel",
+                    description=(
+                        "Publish an Instagram Reel (short video). Waits for video "
+                        "processing by default before media_publish."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "video_url": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "Public HTTPS URL of the video",
+                            },
+                            "caption": {
+                                "type": "string",
+                                "description": "Reel caption (optional, max 2200)",
+                            },
+                            "cover_url": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "Optional custom cover image HTTPS URL",
+                            },
+                            "share_to_feed": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": "Also share the Reel to the main feed",
+                            },
+                            "thumb_offset": {
+                                "type": "integer",
+                                "description": "Thumbnail offset in milliseconds (optional)",
+                            },
+                            "location_id": {
+                                "type": "string",
+                                "description": "Location ID for geotagging (optional)",
+                            },
+                            "wait_for_processing": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": (
+                                    "Poll container status until FINISHED before publish"
+                                ),
+                            },
+                        },
+                        "required": ["video_url"],
+                    },
+                ),
+                Tool(
+                    name="publish_story",
+                    description=(
+                        "Publish an Instagram Story (image or video). Stories expire "
+                        "after about 24 hours."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "image_url": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "Public HTTPS URL of a story image",
+                            },
+                            "video_url": {
+                                "type": "string",
+                                "format": "uri",
+                                "description": "Public HTTPS URL of a story video",
+                            },
+                            "wait_for_processing": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": (
+                                    "Poll container status until FINISHED before publish"
+                                ),
+                            },
+                        },
+                    },
+                ),
+                Tool(
+                    name="publish_carousel",
+                    description=(
+                        "Publish a carousel/album (2–10 images and/or videos). "
+                        "Creates child containers, a CAROUSEL parent, then publishes."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 10,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "type": {
+                                            "type": "string",
+                                            "enum": ["IMAGE", "VIDEO"],
+                                        },
+                                        "url": {
+                                            "type": "string",
+                                            "format": "uri",
+                                            "description": "Public HTTPS media URL",
+                                        },
+                                        "alt_text": {
+                                            "type": "string",
+                                            "description": "Alt text for IMAGE items",
+                                        },
+                                    },
+                                    "required": ["type", "url"],
+                                },
+                                "description": "Carousel children (2–10)",
+                            },
+                            "caption": {
+                                "type": "string",
+                                "description": "Caption for the carousel (optional)",
+                            },
+                            "location_id": {
+                                "type": "string",
+                                "description": "Location ID for geotagging (optional)",
+                            },
+                            "wait_for_processing": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": (
+                                    "Poll child/parent containers before publish"
+                                ),
+                            },
+                        },
+                        "required": ["items"],
+                    },
+                ),
+                Tool(
+                    name="get_container_status",
+                    description=(
+                        "Check Instagram media container processing status "
+                        "(status_code: IN_PROGRESS, FINISHED, ERROR, EXPIRED, "
+                        "PUBLISHED). Useful when publishing videos/reels without "
+                        "wait_for_processing."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "container_id": {
+                                "type": "string",
+                                "description": (
+                                    "Media container ID from a create-container call"
+                                ),
+                            }
+                        },
+                        "required": ["container_id"],
                     },
                 ),
                 Tool(
@@ -410,6 +567,59 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "publish_reel":
+                    request = PublishReelRequest(**arguments)
+                    response = await instagram_client.publish_reel(request)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "publish_story":
+                    request = PublishStoryRequest(**arguments)
+                    response = await instagram_client.publish_story(request)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "publish_carousel":
+                    request = PublishCarouselRequest(**arguments)
+                    response = await instagram_client.publish_carousel(request)
+
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_container_status":
+                    status = await instagram_client.get_container_status(
+                        arguments["container_id"]
+                    )
+
+                    result = MCPToolResult(
+                        success=True,
+                        data=status.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),

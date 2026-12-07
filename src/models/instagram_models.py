@@ -7,7 +7,14 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    field_validator,
+    model_validator,
+)
 
 # Meta Graph timestamps often use "+0000" / "+HHMM"; Python 3.10 fromisoformat
 # only accepts "+00:00". Normalize before parsing.
@@ -24,11 +31,38 @@ def parse_graph_datetime(value: Union[str, datetime]) -> datetime:
 
 
 class MediaType(str, Enum):
-    """Instagram media types."""
+    """Instagram media types (published object media_type field)."""
 
     IMAGE = "IMAGE"
     VIDEO = "VIDEO"
     CAROUSEL_ALBUM = "CAROUSEL_ALBUM"
+
+
+class ContainerMediaType(str, Enum):
+    """media_type values accepted when creating publish containers."""
+
+    IMAGE = "IMAGE"
+    VIDEO = "VIDEO"
+    REELS = "REELS"
+    STORIES = "STORIES"
+    CAROUSEL = "CAROUSEL"
+
+
+class CarouselItemType(str, Enum):
+    """Carousel child item types."""
+
+    IMAGE = "IMAGE"
+    VIDEO = "VIDEO"
+
+
+class ContainerStatusCode(str, Enum):
+    """Media container status_code values from the Graph API."""
+
+    EXPIRED = "EXPIRED"
+    ERROR = "ERROR"
+    FINISHED = "FINISHED"
+    IN_PROGRESS = "IN_PROGRESS"
+    PUBLISHED = "PUBLISHED"
 
 
 class InsightMetric(str, Enum):
@@ -172,30 +206,104 @@ class UserTag(BaseModel):
     y: float = Field(..., ge=0.0, le=1.0)
 
 
+def _validate_caption_length(v: Optional[str]) -> Optional[str]:
+    """Shared caption length check (Instagram 2200 char limit)."""
+    if v and len(v) > 2200:
+        raise ValueError("Caption must be 2200 characters or less")
+    return v
+
+
 class PublishMediaRequest(BaseModel):
-    """Request to publish media to Instagram."""
+    """Request to publish a feed photo (or legacy video→Reel) to Instagram."""
 
     image_url: Optional[HttpUrl] = None
     video_url: Optional[HttpUrl] = None
     caption: Optional[str] = None
     location_id: Optional[str] = None
     user_tags: Optional[List[UserTag]] = None
-
-    @field_validator("image_url", "video_url")
-    @classmethod
-    def validate_media_url(cls, v, info):
-        """Validate that at least one media URL is provided."""
-        # This validator will be called for each field individually
-        # We'll validate the combination in model_validator
-        return v
+    alt_text: Optional[str] = None
 
     @field_validator("caption")
     @classmethod
     def validate_caption_length(cls, v):
         """Validate caption length."""
-        if v and len(v) > 2200:
-            raise ValueError("Caption must be 2200 characters or less")
+        return _validate_caption_length(v)
+
+    @field_validator("alt_text")
+    @classmethod
+    def validate_alt_text_length(cls, v):
+        """Validate alt text length."""
+        if v and len(v) > 1000:
+            raise ValueError("alt_text must be 1000 characters or less")
         return v
+
+    @model_validator(mode="after")
+    def require_media_url(self):
+        """Require exactly one of image_url or video_url."""
+        if bool(self.image_url) == bool(self.video_url):
+            raise ValueError("Provide exactly one of image_url or video_url")
+        return self
+
+
+class PublishReelRequest(BaseModel):
+    """Request to publish an Instagram Reel."""
+
+    video_url: HttpUrl
+    caption: Optional[str] = None
+    cover_url: Optional[HttpUrl] = None
+    share_to_feed: bool = True
+    thumb_offset: Optional[int] = None
+    location_id: Optional[str] = None
+    wait_for_processing: bool = True
+
+    @field_validator("caption")
+    @classmethod
+    def validate_caption_length(cls, v):
+        return _validate_caption_length(v)
+
+
+class PublishStoryRequest(BaseModel):
+    """Request to publish an Instagram Story (24h)."""
+
+    image_url: Optional[HttpUrl] = None
+    video_url: Optional[HttpUrl] = None
+    wait_for_processing: bool = True
+
+    @model_validator(mode="after")
+    def require_media_url(self):
+        """Require exactly one of image_url or video_url."""
+        if bool(self.image_url) == bool(self.video_url):
+            raise ValueError("Provide exactly one of image_url or video_url")
+        return self
+
+
+class CarouselItem(BaseModel):
+    """One child item in a carousel album."""
+
+    type: CarouselItemType
+    url: HttpUrl
+    alt_text: Optional[str] = None
+
+    @field_validator("alt_text")
+    @classmethod
+    def validate_alt_text_length(cls, v):
+        if v and len(v) > 1000:
+            raise ValueError("alt_text must be 1000 characters or less")
+        return v
+
+
+class PublishCarouselRequest(BaseModel):
+    """Request to publish a carousel (2–10 images/videos)."""
+
+    items: List[CarouselItem] = Field(..., min_length=2, max_length=10)
+    caption: Optional[str] = None
+    location_id: Optional[str] = None
+    wait_for_processing: bool = True
+
+    @field_validator("caption")
+    @classmethod
+    def validate_caption_length(cls, v):
+        return _validate_caption_length(v)
 
 
 class PublishMediaResponse(BaseModel):
@@ -203,6 +311,16 @@ class PublishMediaResponse(BaseModel):
 
     id: str
     status: str = "published"
+    container_id: Optional[str] = None
+    media_product_type: Optional[str] = None
+
+
+class ContainerStatus(BaseModel):
+    """Media container processing status."""
+
+    id: str
+    status_code: Optional[str] = None
+    status: Optional[str] = None
 
 
 class InstagramError(BaseModel):

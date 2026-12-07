@@ -2,6 +2,7 @@
 Instagram API client for MCP server.
 """
 
+import asyncio
 import json
 import re
 from datetime import datetime, timedelta
@@ -17,6 +18,8 @@ from PIL import Image
 from .config import InstagramAuthMode, get_settings
 from .models.instagram_models import (
     AccountInsight,
+    CarouselItemType,
+    ContainerStatus,
     FacebookPage,
     InsightMetric,
     InsightPeriod,
@@ -25,12 +28,21 @@ from .models.instagram_models import (
     InstagramMessage,
     InstagramProfile,
     MediaInsight,
+    PublishCarouselRequest,
     PublishMediaRequest,
     PublishMediaResponse,
+    PublishReelRequest,
+    PublishStoryRequest,
     RateLimitInfo,
     SendDMRequest,
     SendDMResponse,
 )
+
+# Container processing budgets (seconds). Meta recommends polling about once
+# per minute for videos, for no more than ~5 minutes.
+IMAGE_PROCESSING_TIMEOUT_SECONDS = 30
+VIDEO_PROCESSING_TIMEOUT_SECONDS = 300
+CONTAINER_POLL_INTERVAL_SECONDS = 5
 
 logger = structlog.get_logger(__name__)
 
@@ -312,11 +324,8 @@ class InstagramClient:
                              Required for Instagram Direct Messaging (Messenger Platform API).
         """
 
-        # Prepare request parameters
-        if params is None:
-            params = {}
-
-        # Add access token to params
+        # Prepare request parameters (copy so callers' dicts are not mutated)
+        params = dict(params or {})
         params["access_token"] = self.access_token
 
         # Check cache first for GET requests
@@ -563,48 +572,290 @@ class InstagramClient:
             )
             raise InstagramAPIError(f"Failed to get media insights: {str(e)}")
 
+    async def get_container_status(self, container_id: str) -> ContainerStatus:
+        """Check media container processing status."""
+        data = await self._make_request(
+            "GET",
+            container_id,
+            params={"fields": "id,status_code,status"},
+            use_cache=False,
+        )
+        return ContainerStatus(
+            id=str(data.get("id", container_id)),
+            status_code=data.get("status_code"),
+            status=data.get("status"),
+        )
+
+    async def _wait_for_container(
+        self,
+        container_id: str,
+        *,
+        max_wait_seconds: int = IMAGE_PROCESSING_TIMEOUT_SECONDS,
+        poll_interval_seconds: float = CONTAINER_POLL_INTERVAL_SECONDS,
+    ) -> ContainerStatus:
+        """Poll container status_code until FINISHED or a terminal failure."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max_wait_seconds
+        last_status: Optional[str] = None
+        attempt = 0
+
+        while True:
+            status = await self.get_container_status(container_id)
+            last_status = status.status_code
+            logger.debug(
+                "Container status poll",
+                container_id=container_id,
+                status_code=status.status_code,
+                attempt=attempt,
+            )
+
+            if status.status_code == "FINISHED":
+                return status
+            if status.status_code == "ERROR":
+                raise InstagramAPIError(
+                    f"Media container {container_id} failed processing (ERROR)"
+                )
+            if status.status_code == "EXPIRED":
+                raise InstagramAPIError(
+                    f"Media container {container_id} expired before publish "
+                    "(must publish within 24 hours)"
+                )
+            if status.status_code == "PUBLISHED":
+                raise InstagramAPIError(
+                    f"Media container {container_id} is already published"
+                )
+            if status.status_code and status.status_code != "IN_PROGRESS":
+                raise InstagramAPIError(
+                    f"Unexpected container status_code: {status.status_code}"
+                )
+
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise InstagramAPIError(
+                    f"Container {container_id} processing timed out after "
+                    f"{max_wait_seconds}s (last status: {last_status or 'unknown'})"
+                )
+
+            await asyncio.sleep(min(poll_interval_seconds, remaining))
+            attempt += 1
+
+    async def _create_media_container(
+        self, account_id: str, container_params: Dict[str, Any]
+    ) -> str:
+        """Create a media container; return its id."""
+        # Graph publish fields travel as query/form params (flat), not JSON body.
+        response = await self._make_request(
+            "POST", f"{account_id}/media", params=container_params, use_cache=False
+        )
+        container_id = response.get("id")
+        if not container_id:
+            raise InstagramAPIError("Container creation did not return an id")
+        return str(container_id)
+
+    async def _publish_container(
+        self,
+        account_id: str,
+        container_id: str,
+        *,
+        wait: bool,
+        video: bool,
+        media_product_type: Optional[str] = None,
+    ) -> PublishMediaResponse:
+        """Optionally wait for processing, then publish the container."""
+        if wait:
+            await self._wait_for_container(
+                container_id,
+                max_wait_seconds=(
+                    VIDEO_PROCESSING_TIMEOUT_SECONDS
+                    if video
+                    else IMAGE_PROCESSING_TIMEOUT_SECONDS
+                ),
+            )
+
+        publish_response = await self._make_request(
+            "POST",
+            f"{account_id}/media_publish",
+            params={"creation_id": container_id},
+            use_cache=False,
+        )
+        media_id = publish_response.get("id")
+        if not media_id:
+            raise InstagramAPIError("media_publish did not return a media id")
+
+        return PublishMediaResponse(
+            id=str(media_id),
+            status="published",
+            container_id=container_id,
+            media_product_type=media_product_type,
+        )
+
     async def publish_media(self, request: PublishMediaRequest) -> PublishMediaResponse:
-        """Publish media to Instagram account."""
+        """Publish a feed photo, or a video as a Reel shared to feed.
+
+        Video posts use media_type=REELS (Meta retired legacy VIDEO for feed
+        publishing). Prefer publish_reel for Reels-specific options.
+        """
         account_id = await self._resolve_account_id()
 
         try:
-            # Validate image aspect ratio before API call
+            container_params: Dict[str, Any] = {}
+            is_video = False
+
             if request.image_url:
                 await self._validate_image_aspect_ratio(str(request.image_url))
-            # Note: Video validation would require different logic (not implemented yet)
-
-            # Step 1: Create media container
-            container_data = {
-                "caption": request.caption or "",
-            }
-
-            if request.image_url:
-                container_data["image_url"] = str(request.image_url)
-            elif request.video_url:
-                container_data["video_url"] = str(request.video_url)
+                container_params["image_url"] = str(request.image_url)
+                if request.alt_text:
+                    container_params["alt_text"] = request.alt_text
             else:
-                raise InstagramAPIError("Either image_url or video_url is required")
+                is_video = True
+                container_params["video_url"] = str(request.video_url)
+                container_params["media_type"] = "REELS"
+                container_params["share_to_feed"] = "true"
 
+            if request.caption:
+                container_params["caption"] = request.caption
             if request.location_id:
-                container_data["location_id"] = request.location_id
+                container_params["location_id"] = request.location_id
 
-            container_response = await self._make_request(
-                "POST", f"{account_id}/media", data=container_data
+            container_id = await self._create_media_container(
+                account_id, container_params
+            )
+            return await self._publish_container(
+                account_id,
+                container_id,
+                wait=True,
+                video=is_video,
+                media_product_type="REELS" if is_video else "FEED",
             )
 
-            container_id = container_response["id"]
-
-            # Step 2: Publish the media
-            publish_data = {"creation_id": container_id}
-            publish_response = await self._make_request(
-                "POST", f"{account_id}/media_publish", data=publish_data
-            )
-
-            return PublishMediaResponse(id=publish_response["id"], success=True)
-
+        except InstagramAPIError:
+            raise
         except Exception as e:
             logger.error("Failed to publish media", error=str(e))
             raise InstagramAPIError(f"Failed to publish media: {str(e)}")
+
+    async def publish_reel(self, request: PublishReelRequest) -> PublishMediaResponse:
+        """Publish an Instagram Reel (short video)."""
+        account_id = await self._resolve_account_id()
+
+        try:
+            container_params: Dict[str, Any] = {
+                "video_url": str(request.video_url),
+                "media_type": "REELS",
+                "share_to_feed": "true" if request.share_to_feed else "false",
+            }
+            if request.caption:
+                container_params["caption"] = request.caption
+            if request.cover_url:
+                container_params["cover_url"] = str(request.cover_url)
+            if request.thumb_offset is not None:
+                container_params["thumb_offset"] = request.thumb_offset
+            if request.location_id:
+                container_params["location_id"] = request.location_id
+
+            container_id = await self._create_media_container(
+                account_id, container_params
+            )
+            return await self._publish_container(
+                account_id,
+                container_id,
+                wait=request.wait_for_processing,
+                video=True,
+                media_product_type="REELS",
+            )
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to publish reel", error=str(e))
+            raise InstagramAPIError(f"Failed to publish reel: {str(e)}")
+
+    async def publish_story(self, request: PublishStoryRequest) -> PublishMediaResponse:
+        """Publish an Instagram Story (expires after ~24 hours)."""
+        account_id = await self._resolve_account_id()
+
+        try:
+            container_params: Dict[str, Any] = {"media_type": "STORIES"}
+            is_video = False
+
+            if request.image_url:
+                await self._validate_image_aspect_ratio(str(request.image_url))
+                container_params["image_url"] = str(request.image_url)
+            else:
+                is_video = True
+                container_params["video_url"] = str(request.video_url)
+
+            container_id = await self._create_media_container(
+                account_id, container_params
+            )
+            return await self._publish_container(
+                account_id,
+                container_id,
+                wait=request.wait_for_processing,
+                video=is_video,
+                media_product_type="STORY",
+            )
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to publish story", error=str(e))
+            raise InstagramAPIError(f"Failed to publish story: {str(e)}")
+
+    async def publish_carousel(
+        self, request: PublishCarouselRequest
+    ) -> PublishMediaResponse:
+        """Publish a carousel album (2–10 image/video children)."""
+        account_id = await self._resolve_account_id()
+
+        try:
+            child_ids: List[str] = []
+            has_video = False
+
+            for item in request.items:
+                child_params: Dict[str, Any] = {"is_carousel_item": "true"}
+                if item.type == CarouselItemType.IMAGE:
+                    await self._validate_image_aspect_ratio(str(item.url))
+                    child_params["image_url"] = str(item.url)
+                    if item.alt_text:
+                        child_params["alt_text"] = item.alt_text
+                else:
+                    has_video = True
+                    child_params["video_url"] = str(item.url)
+                    child_params["media_type"] = "VIDEO"
+
+                child_id = await self._create_media_container(account_id, child_params)
+                if request.wait_for_processing:
+                    await self._wait_for_container(
+                        child_id,
+                        max_wait_seconds=(
+                            VIDEO_PROCESSING_TIMEOUT_SECONDS
+                            if item.type == CarouselItemType.VIDEO
+                            else IMAGE_PROCESSING_TIMEOUT_SECONDS
+                        ),
+                    )
+                child_ids.append(child_id)
+
+            parent_params: Dict[str, Any] = {
+                "media_type": "CAROUSEL",
+                "children": ",".join(child_ids),
+            }
+            if request.caption:
+                parent_params["caption"] = request.caption
+            if request.location_id:
+                parent_params["location_id"] = request.location_id
+
+            container_id = await self._create_media_container(account_id, parent_params)
+            return await self._publish_container(
+                account_id,
+                container_id,
+                wait=request.wait_for_processing,
+                video=has_video,
+                media_product_type="CAROUSEL",
+            )
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to publish carousel", error=str(e))
+            raise InstagramAPIError(f"Failed to publish carousel: {str(e)}")
 
     async def get_account_pages(self) -> List[FacebookPage]:
         """Get Facebook pages connected to the account.
