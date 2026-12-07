@@ -32,7 +32,7 @@ Official docs: [Get started](https://developers.facebook.com/documentation/insta
 5. Configure permissions in the Instagram product settings:
    - `instagram_business_basic`
    - `instagram_business_content_publish`
-   - `instagram_business_manage_comments` (later tools)
+   - `instagram_business_manage_comments` (comment moderation tools)
    - `instagram_business_manage_messages` (DMs)
 
 ### `.env` for Instagram Login
@@ -47,7 +47,7 @@ INSTAGRAM_USER_ID=your_ig_user_id
 ```
 
 ### Feature notes (Instagram Login)
-- ✅ Profile, media, publish, insights, DMs (with messaging permission)
+- ✅ Profile, media, publish, insights, comment moderation, DMs (with messaging permission)
 - ❌ Facebook Page discovery (`get_account_pages`)
 - ❌ Hashtag search / product tagging / partnership ads (Meta platform limits)
 - Messaging host is `graph.instagram.com` (`me/conversations`, `/{ig-user-id}/messages`)
@@ -175,7 +175,9 @@ See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often requir
 | `instagram_basic` | Read basic profile info, media |
 | `instagram_content_publish` | Upload and publish content |
 | `instagram_manage_insights` | Access analytics and insights |
+| `instagram_manage_comments` | Comment moderation (list/reply/hide/delete) |
 | `pages_show_list` | List connected Facebook pages |
+| `pages_read_engagement` | Often required with comment tools |
 | `instagram_manage_messages` | DMs (often Advanced Access) |
 
 ### Instagram Login

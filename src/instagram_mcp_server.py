@@ -29,6 +29,7 @@ from .models.instagram_models import (
     PublishMediaRequest,
     PublishReelRequest,
     PublishStoryRequest,
+    ReplyToCommentRequest,
 )
 
 # Configure logging
@@ -346,6 +347,166 @@ class InstagramMCPServer:
                     },
                 ),
                 Tool(
+                    name="get_media_comments",
+                    description=(
+                        "List comments on an Instagram media post. Requires "
+                        "instagram_manage_comments (Facebook Login) or "
+                        "instagram_business_manage_comments (Instagram Login)."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "media_id": {
+                                "type": "string",
+                                "description": "Instagram media ID",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "description": "Number of comments to retrieve (max 100)",
+                                "minimum": 1,
+                                "maximum": 100,
+                                "default": 25,
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": "Pagination cursor (optional)",
+                            },
+                        },
+                        "required": ["media_id"],
+                    },
+                ),
+                Tool(
+                    name="get_comment",
+                    description=(
+                        "Get a single Instagram comment by ID, optionally including "
+                        "nested replies. Requires comment management permission."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Instagram comment ID",
+                            },
+                            "include_replies": {
+                                "type": "boolean",
+                                "default": False,
+                                "description": "Include replies edge when true",
+                            },
+                        },
+                        "required": ["comment_id"],
+                    },
+                ),
+                Tool(
+                    name="get_comment_replies",
+                    description=(
+                        "List replies under an Instagram comment. Requires comment "
+                        "management permission."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Parent Instagram comment ID",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "description": "Number of replies to retrieve (max 100)",
+                                "minimum": 1,
+                                "maximum": 100,
+                                "default": 25,
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": "Pagination cursor (optional)",
+                            },
+                        },
+                        "required": ["comment_id"],
+                    },
+                ),
+                Tool(
+                    name="reply_to_comment",
+                    description=(
+                        "Reply publicly to an Instagram comment. Requires "
+                        "instagram_manage_comments / instagram_business_manage_comments."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Parent Instagram comment ID",
+                            },
+                            "message": {
+                                "type": "string",
+                                "description": "Reply text (max 2200 characters)",
+                            },
+                        },
+                        "required": ["comment_id", "message"],
+                    },
+                ),
+                Tool(
+                    name="hide_comment",
+                    description=(
+                        "Hide or unhide an Instagram comment (media owner only). "
+                        "Hidden comments are removed from public view but not deleted."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Instagram comment ID",
+                            },
+                            "hide": {
+                                "type": "boolean",
+                                "default": True,
+                                "description": "True to hide, false to unhide",
+                            },
+                        },
+                        "required": ["comment_id"],
+                    },
+                ),
+                Tool(
+                    name="delete_comment",
+                    description=(
+                        "Permanently delete an Instagram comment (media owner only). "
+                        "Irreversible. Live-video comments cannot be deleted via API."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "comment_id": {
+                                "type": "string",
+                                "description": "Instagram comment ID to delete",
+                            }
+                        },
+                        "required": ["comment_id"],
+                    },
+                ),
+                Tool(
+                    name="set_media_comments_enabled",
+                    description=(
+                        "Enable or disable comments on an Instagram media post "
+                        "(comment_enabled). Requires comment management permission."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "media_id": {
+                                "type": "string",
+                                "description": "Instagram media ID",
+                            },
+                            "comment_enabled": {
+                                "type": "boolean",
+                                "description": "True to allow comments, false to disable",
+                            },
+                        },
+                        "required": ["media_id", "comment_enabled"],
+                    },
+                ),
+                Tool(
                     name="get_account_pages",
                     description=(
                         "Get Facebook pages connected to the account and "
@@ -620,6 +781,117 @@ class InstagramMCPServer:
                     result = MCPToolResult(
                         success=True,
                         data=status.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_media_comments":
+                    comments = await instagram_client.get_media_comments(
+                        arguments["media_id"],
+                        limit=arguments.get("limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "media_id": arguments["media_id"],
+                            "comments": [
+                                c.model_dump(mode="json", by_alias=True)
+                                for c in comments
+                            ],
+                            "count": len(comments),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_comment":
+                    comment = await instagram_client.get_comment(
+                        arguments["comment_id"],
+                        include_replies=bool(arguments.get("include_replies", False)),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=comment.model_dump(mode="json", by_alias=True),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_comment_replies":
+                    replies = await instagram_client.get_comment_replies(
+                        arguments["comment_id"],
+                        limit=arguments.get("limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "comment_id": arguments["comment_id"],
+                            "replies": [
+                                r.model_dump(mode="json", by_alias=True)
+                                for r in replies
+                            ],
+                            "count": len(replies),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "reply_to_comment":
+                    request = ReplyToCommentRequest(**arguments)
+                    response = await instagram_client.reply_to_comment(request)
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "hide_comment":
+                    hide = arguments.get("hide", True)
+                    response = await instagram_client.hide_comment(
+                        arguments["comment_id"], hide=bool(hide)
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "delete_comment":
+                    response = await instagram_client.delete_comment(
+                        arguments["comment_id"]
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "set_media_comments_enabled":
+                    response = await instagram_client.set_media_comments_enabled(
+                        arguments["media_id"],
+                        comment_enabled=bool(arguments["comment_enabled"]),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=response.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),

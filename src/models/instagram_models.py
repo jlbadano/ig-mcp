@@ -480,3 +480,93 @@ class SendDMResponse(BaseModel):
     message_id: str
     recipient_id: str
     success: bool = True
+
+
+class InstagramCommentFrom(BaseModel):
+    """Author of an Instagram comment (IGSID + username when available)."""
+
+    id: Optional[str] = None
+    username: Optional[str] = None
+
+
+class InstagramComment(BaseModel):
+    """Instagram media comment (IG Comment)."""
+
+    id: str
+    text: Optional[str] = None
+    timestamp: Optional[datetime] = None
+    username: Optional[str] = None
+    like_count: Optional[int] = None
+    hidden: Optional[bool] = None
+    parent_id: Optional[str] = None
+    from_: Optional[InstagramCommentFrom] = Field(None, alias="from")
+    media: Optional[Dict[str, Any]] = None
+    replies: Optional[List["InstagramComment"]] = None
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        """Parse Graph API timestamp."""
+        if isinstance(v, str):
+            return parse_graph_datetime(v)
+        return v
+
+    @field_validator("replies", mode="before")
+    @classmethod
+    def unwrap_replies_edge(cls, v):
+        """Accept either a list or Graph ``{"data": [...]}`` edge."""
+        if isinstance(v, dict) and "data" in v:
+            return v.get("data") or []
+        return v
+
+
+class ReplyToCommentRequest(BaseModel):
+    """Request to reply to an Instagram comment."""
+
+    comment_id: str = Field(..., description="Parent IG Comment ID")
+    message: str = Field(..., description="Reply text")
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, v: str) -> str:
+        text = (v or "").strip()
+        if not text:
+            raise ValueError("Reply message must not be empty")
+        if len(text) > 2200:
+            raise ValueError("Reply message must be 2200 characters or less")
+        return text
+
+
+class ReplyToCommentResponse(BaseModel):
+    """Response from creating a comment reply."""
+
+    id: str
+    parent_id: Optional[str] = None
+
+
+class HideCommentResponse(BaseModel):
+    """Response from hide/unhide comment."""
+
+    success: bool
+    comment_id: str
+    hidden: bool
+
+
+class DeleteCommentResponse(BaseModel):
+    """Response from deleting a comment."""
+
+    success: bool
+    comment_id: str
+
+
+class SetMediaCommentsEnabledResponse(BaseModel):
+    """Response from enabling/disabling comments on media."""
+
+    success: bool
+    media_id: str
+    comment_enabled: bool
+
+
+InstagramComment.model_rebuild()
