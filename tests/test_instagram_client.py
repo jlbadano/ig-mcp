@@ -1160,6 +1160,69 @@ class TestTokenTools:
         )
 
 
+class TestHashtagTools:
+    """Hashtag search/recent/top — Facebook Login only."""
+
+    @pytest.mark.asyncio
+    async def test_search_hashtag_strips_hash(self, instagram_client):
+        """Resolves hashtag id and normalizes leading #."""
+        instagram_client._make_request = AsyncMock(
+            return_value={"data": [{"id": "17843857450040591"}]}
+        )
+
+        result = await instagram_client.search_hashtag("#bluebottle")
+
+        assert result.id == "17843857450040591"
+        assert result.name == "bluebottle"
+        params = instagram_client._make_request.call_args.kwargs["params"]
+        assert params["q"] == "bluebottle"
+        assert params["user_id"] == "test_account_id"
+        assert instagram_client._make_request.call_args.args[1] == "ig_hashtag_search"
+
+    @pytest.mark.asyncio
+    async def test_hashtag_gated_for_instagram_login(
+        self, instagram_client, mock_settings
+    ):
+        """Instagram Login cannot use hashtag Graph edges."""
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+
+        with pytest.raises(InstagramAPIError, match="facebook_login"):
+            await instagram_client.search_hashtag("coffee")
+
+    @pytest.mark.asyncio
+    async def test_get_hashtag_recent_and_top_media(self, instagram_client):
+        """Recent and top media map Graph fields."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        "id": "m1",
+                        "media_type": "IMAGE",
+                        "caption": "hi #tag",
+                        "timestamp": "2024-05-19T23:27:28+0000",
+                        "like_count": 3,
+                        "comments_count": 1,
+                    }
+                ]
+            }
+        )
+
+        recent = await instagram_client.get_hashtag_recent_media("htag_1", limit=10)
+        assert recent[0].id == "m1"
+        assert instagram_client._make_request.call_args.args[1] == "htag_1/recent_media"
+
+        top = await instagram_client.get_hashtag_top_media("htag_1")
+        assert top[0].id == "m1"
+        assert instagram_client._make_request.call_args.args[1] == "htag_1/top_media"
+
+    def test_normalize_hashtag_rejects_spaces(self):
+        """Spaces are not a single hashtag."""
+        with pytest.raises(InstagramAPIError, match="spaces"):
+            InstagramClient._normalize_hashtag_query("two words")
+
+
 class TestAuthModeConfig:
     """Tests for hybrid auth configuration."""
 

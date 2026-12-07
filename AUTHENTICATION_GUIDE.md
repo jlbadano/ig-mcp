@@ -50,7 +50,8 @@ FACEBOOK_APP_SECRET=your_meta_app_secret
 - ✅ Profile, media, publish, insights, comment moderation, DMs (with messaging permission)
 - ✅ Token tools: `exchange_access_token`, `refresh_access_token`, `debug_access_token`
 - ❌ Facebook Page discovery (`get_account_pages`)
-- ❌ Hashtag search / product tagging / partnership ads (Meta platform limits)
+- ❌ Hashtag search / recent / top media (use `facebook_login` + Public Content Access)
+- ❌ Product tagging / partnership ads (Meta platform limits)
 - Messaging host is `graph.instagram.com` (`me/conversations`, `/{ig-user-id}/messages`)
 
 ### Refresh long-lived Instagram Login tokens
@@ -167,7 +168,10 @@ curl "https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_exchange
 - Instagram Login: verify `INSTAGRAM_USER_ID` from `/me?fields=user_id`
 
 ### Issue: "get_account_pages requires facebook_login"
-You are in Instagram Login mode. Page discovery is intentionaly unavailable — use `get_profile_info`.
+You are in Instagram Login mode. Page discovery is intentionally unavailable — use `get_profile_info`.
+
+### Issue: Hashtag tools require facebook_login
+Meta only exposes `ig_hashtag_search` / `recent_media` / `top_media` on Facebook Login. Switch `INSTAGRAM_AUTH_MODE=facebook_login`, ensure Instagram Public Content Access App Review, and call `search_hashtag` then recent/top media tools. Own-caption analysis still works via the `hashtag_analysis` prompt in either mode.
 
 ### Issue: Insufficient messaging permissions
 See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often required for accounts you do not own.
@@ -186,6 +190,7 @@ See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often requir
 | `pages_show_list` | List connected Facebook pages |
 | `pages_read_engagement` | Often required with comment tools |
 | `instagram_manage_messages` | DMs (often Advanced Access) |
+| Instagram Public Content Access | Hashtag search / recent / top media (App Review feature) |
 
 ### Instagram Login
 | Permission | Purpose |

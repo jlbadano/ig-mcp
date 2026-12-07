@@ -23,6 +23,8 @@ from .models.instagram_models import (
     DebugTokenResponse,
     DeleteCommentResponse,
     FacebookPage,
+    HashtagMedia,
+    HashtagSearchResult,
     HideCommentResponse,
     InsightMetric,
     InsightPeriod,
@@ -1105,6 +1107,141 @@ class InstagramClient:
         except Exception as e:
             logger.error("Failed to publish carousel", error=str(e))
             raise InstagramAPIError(f"Failed to publish carousel: {str(e)}")
+
+    def _require_facebook_login_hashtags(self) -> None:
+        """Hashtag search is Facebook Login only (Meta platform gap)."""
+        if self.settings.is_instagram_login:
+            raise InstagramAPIError(
+                "Hashtag tools require INSTAGRAM_AUTH_MODE=facebook_login. "
+                "Meta does not support ig_hashtag_search / recent_media / top_media "
+                "with Instagram Login. Use a Page-linked Facebook Login app, or "
+                "analyze hashtags from your own captions via the hashtag_analysis "
+                "prompt. Feature needs Instagram Public Content Access App Review."
+            )
+
+    @staticmethod
+    def _normalize_hashtag_query(query: str) -> str:
+        """Strip leading # and whitespace from a hashtag query."""
+        name = (query or "").strip()
+        if name.startswith("#"):
+            name = name[1:]
+        name = name.strip()
+        if not name:
+            raise InstagramAPIError("Hashtag query must not be empty")
+        if " " in name:
+            raise InstagramAPIError(
+                "Hashtag query must be a single tag without spaces " f"(got {query!r})"
+            )
+        return name
+
+    _HASHTAG_MEDIA_FIELDS = (
+        "id,media_type,media_url,permalink,caption,timestamp,"
+        "like_count,comments_count"
+    )
+
+    async def search_hashtag(
+        self, query: str, *, account_id: Optional[str] = None
+    ) -> HashtagSearchResult:
+        """Resolve a hashtag name to a global IG Hashtag ID (Facebook Login)."""
+        self._require_facebook_login_hashtags()
+        name = self._normalize_hashtag_query(query)
+        user_id = await self._resolve_account_id(account_id)
+
+        try:
+            data = await self._make_request(
+                "GET",
+                "ig_hashtag_search",
+                params={"user_id": user_id, "q": name},
+                use_cache=False,
+            )
+            items = data.get("data") or []
+            if not items or not items[0].get("id"):
+                raise InstagramAPIError(f"No hashtag ID found for #{name}")
+            return HashtagSearchResult(
+                id=str(items[0]["id"]),
+                name=name,
+                note=(
+                    "Hashtag IDs are global/static. Unique hashtag queries are "
+                    "limited to ~30 per 7 days (Public Content Access)."
+                ),
+            )
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to search hashtag", error=str(e), query=name)
+            raise InstagramAPIError(f"Failed to search hashtag: {str(e)}")
+
+    async def get_hashtag_recent_media(
+        self,
+        hashtag_id: str,
+        *,
+        account_id: Optional[str] = None,
+        limit: int = 25,
+        after: Optional[str] = None,
+    ) -> List[HashtagMedia]:
+        """Public media tagged with a hashtag from the last ~24 hours."""
+        self._require_facebook_login_hashtags()
+        user_id = await self._resolve_account_id(account_id)
+        params: Dict[str, Any] = {
+            "user_id": user_id,
+            "fields": self._HASHTAG_MEDIA_FIELDS,
+            "limit": min(max(limit, 1), 50),
+        }
+        if after:
+            params["after"] = after
+
+        try:
+            data = await self._make_request(
+                "GET",
+                f"{hashtag_id}/recent_media",
+                params=params,
+                use_cache=False,
+            )
+            return [HashtagMedia(**item) for item in data.get("data", [])]
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error(
+                "Failed to get hashtag recent media",
+                error=str(e),
+                hashtag_id=hashtag_id,
+            )
+            raise InstagramAPIError(f"Failed to get hashtag recent media: {str(e)}")
+
+    async def get_hashtag_top_media(
+        self,
+        hashtag_id: str,
+        *,
+        account_id: Optional[str] = None,
+        limit: int = 25,
+        after: Optional[str] = None,
+    ) -> List[HashtagMedia]:
+        """Most popular public media for a hashtag (Facebook Login)."""
+        self._require_facebook_login_hashtags()
+        user_id = await self._resolve_account_id(account_id)
+        params: Dict[str, Any] = {
+            "user_id": user_id,
+            "fields": self._HASHTAG_MEDIA_FIELDS,
+            "limit": min(max(limit, 1), 50),
+        }
+        if after:
+            params["after"] = after
+
+        try:
+            data = await self._make_request(
+                "GET",
+                f"{hashtag_id}/top_media",
+                params=params,
+                use_cache=False,
+            )
+            return [HashtagMedia(**item) for item in data.get("data", [])]
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error(
+                "Failed to get hashtag top media", error=str(e), hashtag_id=hashtag_id
+            )
+            raise InstagramAPIError(f"Failed to get hashtag top media: {str(e)}")
 
     async def get_account_pages(self) -> List[FacebookPage]:
         """Get Facebook pages connected to the account.
