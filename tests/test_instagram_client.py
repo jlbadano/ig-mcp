@@ -1235,3 +1235,41 @@ class TestAuthModeConfig:
 
         assert settings.is_facebook_login is True
         assert settings.instagram_api_base_url == FACEBOOK_GRAPH_HOST
+
+    def test_streamable_http_loopback_ok(self, monkeypatch):
+        """streamable_http is allowed on loopback without remote flag."""
+        from src.config import InstagramMCPSettings
+
+        for key in (
+            "MCP_TRANSPORT",
+            "MCP_HTTP_HOST",
+            "MCP_HTTP_ALLOW_REMOTE",
+        ):
+            monkeypatch.delenv(key, raising=False)
+
+        settings = InstagramMCPSettings(
+            _env_file=None,
+            instagram_access_token="token",
+            facebook_app_id="app",
+            facebook_app_secret="secret",
+            mcp_transport="http",
+            mcp_http_host="127.0.0.1",
+        )
+        assert settings.mcp_transport == "streamable_http"
+
+    def test_streamable_http_rejects_remote_without_flag(self, monkeypatch):
+        """Non-loopback bind requires MCP_HTTP_ALLOW_REMOTE."""
+        from src.config import InstagramMCPSettings
+
+        monkeypatch.delenv("MCP_HTTP_ALLOW_REMOTE", raising=False)
+
+        with pytest.raises(Exception, match="loopback"):
+            InstagramMCPSettings(
+                _env_file=None,
+                instagram_access_token="token",
+                facebook_app_id="app",
+                facebook_app_secret="secret",
+                mcp_transport="streamable_http",
+                mcp_http_host="0.0.0.0",
+                mcp_http_allow_remote=False,
+            )
