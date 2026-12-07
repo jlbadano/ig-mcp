@@ -517,6 +517,95 @@ class InstagramMCPServer:
                     inputSchema={"type": "object", "properties": {}},
                 ),
                 Tool(
+                    name="search_hashtag",
+                    description=(
+                        "Resolve an Instagram hashtag name to its global hashtag ID "
+                        "(ig_hashtag_search). Facebook Login only — not available with "
+                        "Instagram Login. Requires Instagram Public Content Access. "
+                        "Limited to ~30 unique hashtag queries per 7 days."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Hashtag name with or without leading #",
+                            },
+                            "account_id": {
+                                "type": "string",
+                                "description": (
+                                    "IG User ID performing the query (optional)"
+                                ),
+                            },
+                        },
+                        "required": ["query"],
+                    },
+                ),
+                Tool(
+                    name="get_hashtag_recent_media",
+                    description=(
+                        "List recent public media for a hashtag (~last 24 hours). "
+                        "Facebook Login only. Use search_hashtag first to get hashtag_id."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "hashtag_id": {
+                                "type": "string",
+                                "description": "IG Hashtag ID from search_hashtag",
+                            },
+                            "account_id": {
+                                "type": "string",
+                                "description": "IG User ID (optional)",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 50,
+                                "default": 25,
+                                "description": "Max results per page (API max 50)",
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": "Pagination cursor (optional)",
+                            },
+                        },
+                        "required": ["hashtag_id"],
+                    },
+                ),
+                Tool(
+                    name="get_hashtag_top_media",
+                    description=(
+                        "List top/popular public media for a hashtag. "
+                        "Facebook Login only. Use search_hashtag first to get hashtag_id."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "hashtag_id": {
+                                "type": "string",
+                                "description": "IG Hashtag ID from search_hashtag",
+                            },
+                            "account_id": {
+                                "type": "string",
+                                "description": "IG User ID (optional)",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 50,
+                                "default": 25,
+                                "description": "Max results per page (API max 50)",
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": "Pagination cursor (optional)",
+                            },
+                        },
+                        "required": ["hashtag_id"],
+                    },
+                ),
+                Tool(
                     name="get_account_insights",
                     description=(
                         "Get account-level insights and analytics for "
@@ -990,6 +1079,60 @@ class InstagramMCPServer:
                         },
                     )
 
+                elif name == "search_hashtag":
+                    found = await instagram_client.search_hashtag(
+                        arguments["query"],
+                        account_id=arguments.get("account_id"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=found.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_hashtag_recent_media":
+                    media = await instagram_client.get_hashtag_recent_media(
+                        arguments["hashtag_id"],
+                        account_id=arguments.get("account_id"),
+                        limit=arguments.get("limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "hashtag_id": arguments["hashtag_id"],
+                            "media": [m.model_dump(mode="json") for m in media],
+                            "count": len(media),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_hashtag_top_media":
+                    media = await instagram_client.get_hashtag_top_media(
+                        arguments["hashtag_id"],
+                        account_id=arguments.get("account_id"),
+                        limit=arguments.get("limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "hashtag_id": arguments["hashtag_id"],
+                            "media": [m.model_dump(mode="json") for m in media],
+                            "count": len(media),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
                 elif name == "get_account_insights":
                     account_id = arguments.get("account_id")
                     metrics = arguments.get("metrics")
@@ -1393,11 +1536,14 @@ Please provide:
 
         # Validate access token on startup
         try:
-            is_valid = await instagram_client.validate_access_token()
-            if not is_valid:
-                logger.error("Invalid Instagram access token")
+            token_status = await instagram_client.validate_access_token()
+            if not token_status.get("valid"):
+                logger.error("Invalid Instagram access token", status=token_status)
                 sys.exit(1)
-            logger.info("Instagram access token validated successfully")
+            logger.info(
+                "Instagram access token validated successfully",
+                auth_mode=token_status.get("auth_mode"),
+            )
         except Exception as e:
             logger.error("Failed to validate access token", error=str(e))
             sys.exit(1)

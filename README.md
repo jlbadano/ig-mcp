@@ -27,6 +27,7 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - **Delete Comment**: Permanently delete a comment (media owner)
 - **Set Media Comments Enabled**: Turn comments on/off for a post
 - **Get Account Pages**: List Facebook pages connected to the account (Facebook Login only)
+- **Search Hashtag** / **Get Hashtag Recent Media** / **Get Hashtag Top Media**: Public hashtag discovery (Facebook Login + Public Content Access only)
 - **Get Conversations**: List Instagram DM conversations (requires messaging permission / often Advanced Access)
 - **Get Conversation Messages**: Read messages from specific conversations
 - **Send DM**: Reply to Instagram direct messages

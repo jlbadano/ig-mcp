@@ -599,3 +599,31 @@ class DebugTokenResponse(BaseModel):
     error: Optional[Dict[str, Any]] = None
     raw: Optional[Dict[str, Any]] = None
     note: Optional[str] = None
+
+
+class HashtagSearchResult(BaseModel):
+    """Result of resolving a hashtag name to an IG Hashtag ID."""
+
+    id: str
+    name: str
+    note: Optional[str] = None
+
+
+class HashtagMedia(BaseModel):
+    """Public media returned by hashtag recent/top edges (Facebook Login)."""
+
+    id: str
+    media_type: Optional[str] = None
+    media_url: Optional[str] = None
+    permalink: Optional[str] = None
+    caption: Optional[str] = None
+    timestamp: Optional[datetime] = None
+    like_count: Optional[int] = None
+    comments_count: Optional[int] = None
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        if isinstance(v, str):
+            return parse_graph_datetime(v)
+        return v
