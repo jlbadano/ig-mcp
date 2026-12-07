@@ -611,7 +611,8 @@ class InstagramClient:
             pages = await self.get_account_pages()
             if not pages:
                 raise InstagramAPIError(
-                    "No Facebook pages found. Please connect a Facebook page to your Instagram account."
+                    "No Facebook pages found. Please connect a Facebook page "
+                    "to your Instagram account."
                 )
             page_id = pages[0].id
             logger.info(f"Using page ID: {page_id}")
