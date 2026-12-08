@@ -77,6 +77,11 @@ yarn-error.log*
 .dmypy.json
 dmypy.json
 
+# Node / npm
+node_modules/
+*.tgz
+
+
 # Documentation builds
 docs/_build/
 .readthedocs.yml

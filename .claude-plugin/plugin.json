@@ -1,0 +1,9 @@
+{
+  "name": "ig-mcp",
+  "version": "1.0.0",
+  "description": "Instagram Graph API MCP server (hybrid Facebook Login + Instagram Login).",
+  "author": {
+    "name": "José Luis Badano"
+  },
+  "homepage": "https://github.com/jlbadano/ig-mcp"
+}

@@ -1,0 +1,47 @@
+{
+  "name": "@jlbadano/ig-mcp",
+  "version": "1.0.0",
+  "description": "Instagram Graph API MCP server — thin npm launcher for the Python runtime (hybrid Facebook Login + Instagram Login)",
+  "mcpName": "io.github.jlbadano/ig-mcp",
+  "bin": {
+    "ig-mcp": "./bin/ig-mcp.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "setup.py",
+    "requirements.txt",
+    "README.md",
+    "LICENSE",
+    "env.example",
+    "server.json"
+  ],
+  "scripts": {
+    "start": "node ./bin/ig-mcp.js",
+    "test:bin": "node --check ./bin/ig-mcp.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "instagram",
+    "instagram-graph-api",
+    "claude",
+    "cursor"
+  ],
+  "author": "José Luis Badano",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jlbadano/ig-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jlbadano/ig-mcp/issues"
+  },
+  "homepage": "https://github.com/jlbadano/ig-mcp#readme",
+  "publishConfig": {
+    "access": "public"
+  }
+}

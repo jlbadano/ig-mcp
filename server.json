@@ -1,0 +1,69 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.jlbadano/ig-mcp",
+  "title": "Instagram MCP",
+  "description": "Instagram Graph API MCP server with hybrid Facebook Login and Instagram Login.",
+  "repository": {
+    "url": "https://github.com/jlbadano/ig-mcp",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@jlbadano/ig-mcp",
+      "version": "1.0.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "INSTAGRAM_AUTH_MODE",
+          "description": "facebook_login (default) or instagram_login",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "INSTAGRAM_ACCESS_TOKEN",
+          "description": "Long-lived Instagram Graph API access token",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "FACEBOOK_APP_ID",
+          "description": "Meta app ID (token exchange / debug)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "FACEBOOK_APP_SECRET",
+          "description": "Meta app secret (token exchange / debug)",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "INSTAGRAM_BUSINESS_ACCOUNT_ID",
+          "description": "Page-linked IG business account ID (Facebook Login)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "INSTAGRAM_USER_ID",
+          "description": "IG user id from /me (Instagram Login; optional if auto-resolved)",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
+          "name": "MCP_TRANSPORT",
+          "description": "stdio (default) or streamable_http",
+          "isRequired": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

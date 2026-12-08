@@ -1897,5 +1897,10 @@ async def main():
     await server.run()
 
 
-if __name__ == "__main__":
+def cli() -> None:
+    """Sync console-script entry point for setuptools / uvx / npm wrapper."""
     asyncio.run(main())
+
+
+if __name__ == "__main__":
+    cli()
