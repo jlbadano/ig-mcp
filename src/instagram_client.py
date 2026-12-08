@@ -52,6 +52,11 @@ from .models.instagram_models import (
     TaggedMedia,
     TokenExchangeResponse,
 )
+from .security_utils import (
+    assert_safe_outbound_url,
+    redact_sensitive_params,
+    validate_graph_endpoint,
+)
 
 # Container processing budgets (seconds). Meta recommends polling about once
 # per minute for videos, for no more than ~5 minutes.
@@ -231,8 +236,20 @@ class InstagramClient:
         )
 
     def _get_cache_key(self, endpoint: str, params: Dict[str, Any]) -> str:
-        """Generate cache key for request."""
-        param_str = urlencode(sorted(params.items()))
+        """Generate cache key for request (secrets excluded)."""
+        safe_params = {
+            k: v
+            for k, v in params.items()
+            if str(k).lower()
+            not in {
+                "access_token",
+                "input_token",
+                "fb_exchange_token",
+                "client_secret",
+                "app_secret",
+            }
+        }
+        param_str = urlencode(sorted((k, str(v)) for k, v in safe_params.items()))
         return f"{endpoint}?{param_str}"
 
     def _is_cache_valid(self, cache_entry: Dict[str, Any]) -> bool:
@@ -271,8 +288,9 @@ class InstagramClient:
         - Landscape: 1.91:1 (ratio 1.91)
         """
         try:
-            # Download image to get dimensions
-            response = await self.client.get(image_url)
+            # Download image to get dimensions (SSRF-safe HTTPS + public hosts only)
+            safe_url = assert_safe_outbound_url(image_url, field_name="image_url")
+            response = await self.client.get(safe_url, follow_redirects=False)
             response.raise_for_status()
 
             # Open image and get dimensions
@@ -319,6 +337,9 @@ class InstagramClient:
 
             raise InstagramAPIError(error_msg)
 
+        except ValueError as e:
+            # SSRF / URL policy violations from assert_safe_outbound_url
+            raise InstagramAPIError(str(e)) from e
         except httpx.HTTPError as e:
             logger.error(
                 "Failed to download image for validation", error=str(e), url=image_url
@@ -356,12 +377,17 @@ class InstagramClient:
         params = dict(params or {})
         params["access_token"] = self.access_token
 
+        try:
+            safe_endpoint = validate_graph_endpoint(endpoint)
+        except ValueError as exc:
+            raise InstagramAPIError(str(exc)) from exc
+
         # Check cache first for GET requests
-        cache_key = self._get_cache_key(endpoint, params)
+        cache_key = self._get_cache_key(safe_endpoint, params)
         if method.upper() == "GET" and use_cache and cache_key in self._cache:
             cache_entry = self._cache[cache_key]
             if self._is_cache_valid(cache_entry):
-                logger.debug("Cache hit", endpoint=endpoint)
+                logger.debug("Cache hit", endpoint=safe_endpoint)
                 return cache_entry["data"]
 
         # Apply rate limiting
@@ -372,14 +398,14 @@ class InstagramClient:
             else:
                 base_url = self.base_url
 
-            url = f"{base_url}/{endpoint}"
+            url = f"{base_url}/{safe_endpoint}"
 
             try:
                 logger.debug(
                     "Making API request",
                     method=method,
-                    endpoint=endpoint,
-                    params=params,
+                    endpoint=safe_endpoint,
+                    params=redact_sensitive_params(params),
                 )
 
                 method_upper = method.upper()

@@ -9,6 +9,8 @@ from typing import List, Optional
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
+from .security_utils import normalize_graph_base_url
+
 
 class InstagramAuthMode(str, Enum):
     """Supported Instagram Platform authentication modes."""
@@ -128,7 +130,14 @@ class InstagramMCPSettings(BaseSettings):
         False,
         description=(
             "Allow binding streamable_http to a non-loopback host. "
-            "Requires a reverse proxy with auth; do not expose bare."
+            "Requires MCP_HTTP_AUTH_TOKEN (and preferably a reverse proxy with TLS)."
+        ),
+    )
+    mcp_http_auth_token: Optional[str] = Field(
+        None,
+        description=(
+            "Shared bearer token required for Streamable HTTP requests. "
+            "Mandatory when MCP_HTTP_ALLOW_REMOTE=true; recommended for loopback too."
         ),
     )
 
@@ -194,6 +203,14 @@ class InstagramMCPSettings(BaseSettings):
             raise ValueError("API version must start with 'v' (e.g., 'v19.0')")
         return v
 
+    @field_validator("instagram_api_base_url")
+    @classmethod
+    def validate_api_base_url(cls, v):
+        """Allowlist Graph API hosts so tokens are never sent to arbitrary URLs."""
+        if v is None or v == "":
+            return None
+        return normalize_graph_base_url(v)
+
     @field_validator("mcp_transport", mode="before")
     @classmethod
     def normalize_mcp_transport(cls, v):
@@ -224,9 +241,16 @@ class InstagramMCPSettings(BaseSettings):
                 raise ValueError(
                     "streamable_http defaults to loopback only "
                     f"(got host={self.mcp_http_host!r}). Set "
-                    "MCP_HTTP_ALLOW_REMOTE=true to bind elsewhere, and put a "
-                    "reverse proxy with authentication in front."
+                    "MCP_HTTP_ALLOW_REMOTE=true to bind elsewhere, and set "
+                    "MCP_HTTP_AUTH_TOKEN (prefer TLS at a reverse proxy too)."
                 )
+            if self.mcp_http_allow_remote and self.mcp_http_host not in loopback:
+                token = (self.mcp_http_auth_token or "").strip()
+                if not token:
+                    raise ValueError(
+                        "MCP_HTTP_ALLOW_REMOTE=true requires MCP_HTTP_AUTH_TOKEN "
+                        "(shared bearer secret). Do not expose Streamable HTTP bare."
+                    )
             if not (1 <= self.mcp_http_port <= 65535):
                 raise ValueError("mcp_http_port must be between 1 and 65535")
             if not self.mcp_http_path.startswith("/"):

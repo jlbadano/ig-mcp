@@ -49,8 +49,11 @@ HTTP transport. When reporting issues, please:
 
 - Store tokens in environment variables or a secret manager; never commit them
 - Prefer long-lived tokens only where necessary, and rotate compromised tokens
-- Keep `MCP_HTTP_ALLOW_REMOTE` disabled unless you terminate TLS and
-  authentication at a reverse proxy you control
+- Keep `MCP_HTTP_ALLOW_REMOTE` disabled unless you set `MCP_HTTP_AUTH_TOKEN`
+  and terminate TLS at a reverse proxy you control
+- Prefer `MCP_TRANSPORT=stdio` for local agents; if using Streamable HTTP,
+  set `MCP_HTTP_AUTH_TOKEN` and send `Authorization: Bearer …`
+- Never commit access tokens or app secrets; rotate if they appear in logs/chat
 - Run the latest release when possible and review
   [AUTHENTICATION_GUIDE.md](AUTHENTICATION_GUIDE.md) for auth setup
 
