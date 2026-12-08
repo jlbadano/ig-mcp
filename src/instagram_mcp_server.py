@@ -1812,28 +1812,60 @@ Please provide:
 
     async def _run_streamable_http(self) -> None:
         """Serve MCP over Streamable HTTP (loopback by default)."""
+        import secrets
+
         import uvicorn
+        from starlette.middleware.base import BaseHTTPMiddleware
+        from starlette.requests import Request
+        from starlette.responses import JSONResponse, Response
 
         host = self.settings.mcp_http_host
         port = self.settings.mcp_http_port
         path = self.settings.mcp_http_path
+        auth_token = (self.settings.mcp_http_auth_token or "").strip()
 
         if self.settings.mcp_http_allow_remote and host not in (
             "127.0.0.1",
             "localhost",
             "::1",
         ):
+            # Config validator already requires auth_token for this case.
             logger.warning(
-                "streamable_http bound to non-loopback host without built-in auth; "
-                "put a reverse proxy with authentication in front",
+                "streamable_http bound to non-loopback host; "
+                "MCP_HTTP_AUTH_TOKEN is required and TLS at a reverse proxy is recommended",
                 host=host,
                 port=port,
+            )
+        elif not auth_token:
+            logger.warning(
+                "streamable_http running without MCP_HTTP_AUTH_TOKEN; "
+                "any local client can call Instagram tools. Set a bearer token for defense in depth."
             )
 
         app = self.server.streamable_http_app(
             streamable_http_path=path,
             host=host,
         )
+
+        if auth_token:
+            expected = f"Bearer {auth_token}"
+
+            class SharedSecretAuthMiddleware(BaseHTTPMiddleware):
+                async def dispatch(self, request: Request, call_next) -> Response:
+                    provided = request.headers.get("authorization", "")
+                    authorized = len(provided) == len(expected) and secrets.compare_digest(
+                        provided, expected
+                    )
+                    if not authorized:
+                        return JSONResponse(
+                            {"error": "unauthorized"},
+                            status_code=401,
+                            headers={"WWW-Authenticate": "Bearer"},
+                        )
+                    return await call_next(request)
+
+            app.add_middleware(SharedSecretAuthMiddleware)
+
         config = uvicorn.Config(
             app,
             host=host,
@@ -1845,6 +1877,7 @@ Please provide:
             "Instagram MCP Streamable HTTP listening",
             url=f"http://{host}:{port}{path}",
             transport="streamable_http",
+            auth_required=bool(auth_token),
         )
         await server.serve()
 

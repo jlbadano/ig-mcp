@@ -466,7 +466,7 @@ class TestInstagramClient:
         # Verify API calls (create + status + publish)
         assert instagram_client._make_request.call_count == 3
         instagram_client.client.get.assert_awaited_once_with(
-            "https://example.com/image.jpg"
+            "https://example.com/image.jpg", follow_redirects=False
         )
 
     @pytest.mark.asyncio
@@ -1507,4 +1507,57 @@ class TestAuthModeConfig:
                 mcp_transport="streamable_http",
                 mcp_http_host="0.0.0.0",
                 mcp_http_allow_remote=False,
+            )
+
+    def test_streamable_http_remote_requires_auth_token(self, monkeypatch):
+        """Non-loopback + ALLOW_REMOTE requires MCP_HTTP_AUTH_TOKEN."""
+        from src.config import InstagramMCPSettings
+
+        for key in ("MCP_HTTP_ALLOW_REMOTE", "MCP_HTTP_AUTH_TOKEN", "MCP_HTTP_HOST"):
+            monkeypatch.delenv(key, raising=False)
+
+        with pytest.raises(Exception, match="MCP_HTTP_AUTH_TOKEN"):
+            InstagramMCPSettings(
+                _env_file=None,
+                instagram_access_token="token",
+                facebook_app_id="app",
+                facebook_app_secret="secret",
+                mcp_transport="streamable_http",
+                mcp_http_host="0.0.0.0",
+                mcp_http_allow_remote=True,
+                mcp_http_auth_token=None,
+            )
+
+    def test_streamable_http_remote_ok_with_auth_token(self, monkeypatch):
+        """Remote Streamable HTTP starts when shared bearer token is set."""
+        from src.config import InstagramMCPSettings
+
+        for key in ("MCP_HTTP_ALLOW_REMOTE", "MCP_HTTP_AUTH_TOKEN", "MCP_HTTP_HOST"):
+            monkeypatch.delenv(key, raising=False)
+
+        settings = InstagramMCPSettings(
+            _env_file=None,
+            instagram_access_token="token",
+            facebook_app_id="app",
+            facebook_app_secret="secret",
+            mcp_transport="streamable_http",
+            mcp_http_host="0.0.0.0",
+            mcp_http_allow_remote=True,
+            mcp_http_auth_token="unit-test-shared-secret",
+        )
+        assert settings.mcp_http_auth_token == "unit-test-shared-secret"
+
+    def test_rejects_non_allowlisted_api_base_url(self, monkeypatch):
+        """INSTAGRAM_API_BASE_URL cannot point tokens at arbitrary hosts."""
+        from src.config import InstagramMCPSettings
+
+        monkeypatch.delenv("INSTAGRAM_API_BASE_URL", raising=False)
+
+        with pytest.raises(Exception, match="host"):
+            InstagramMCPSettings(
+                _env_file=None,
+                instagram_access_token="token",
+                facebook_app_id="app",
+                facebook_app_secret="secret",
+                instagram_api_base_url="https://evil.example",
             )
