@@ -1,0 +1,99 @@
+name: Bug report
+description: Report unexpected behavior in the Instagram MCP server
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Do **not** include access tokens, app secrets, or personal data.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: A clear, concise description of the problem.
+      placeholder: When I call tool X with Y, the server returns Z instead of the expected result.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps another developer can follow.
+      placeholder: |
+        1. Configure auth mode …
+        2. Start the server with …
+        3. Call tool …
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead, including relevant error messages (redact secrets).
+    validations:
+      required: true
+  - type: dropdown
+    id: auth_mode
+    attributes:
+      label: Auth mode
+      description: Which Instagram auth mode were you using?
+      options:
+        - facebook_login
+        - instagram_login
+        - Not sure / not applicable
+    validations:
+      required: true
+  - type: dropdown
+    id: transport
+    attributes:
+      label: Transport
+      options:
+        - stdio
+        - streamable_http
+        - Not sure / not applicable
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Package version, tag, or commit SHA (for example `1.0.0` or `npx @jlbadano/ig-mcp`).
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, and client (Claude Desktop, Cursor, etc.).
+      placeholder: macOS 14 / Python 3.12 / Cursor
+    validations:
+      required: false
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Logs, screenshots, or related issues (redact secrets).
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I redacted tokens, secrets, and personal data from this report.
+          required: true

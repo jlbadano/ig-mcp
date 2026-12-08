@@ -1,0 +1,61 @@
+name: Feature request
+description: Suggest an enhancement for the Instagram MCP server
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the capability you would like. Prefer features that map to
+        documented Instagram Graph API functionality for Business/Creator accounts.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem does this solve? Who benefits?
+      placeholder: As an MCP client user, I want to … so that …
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should the MCP tool, resource, or docs change?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches you thought about, if any.
+    validations:
+      required: false
+  - type: dropdown
+    id: auth_scope
+    attributes:
+      label: Auth / API scope
+      description: Which auth mode or API surface does this relate to?
+      options:
+        - Both auth modes
+        - facebook_login only
+        - instagram_login only
+        - Packaging / docs / DX only
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Links to Meta Graph API docs or related issues (optional).
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: This request is for legitimate, documented API usage (no scraping or credential sharing).
+          required: true

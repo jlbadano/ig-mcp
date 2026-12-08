@@ -1,0 +1,34 @@
+name: Question / support
+description: Ask a usage or setup question about ig-mcp
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For setup help, check [README.md](https://github.com/jlbadano/ig-mcp#readme)
+        and [AUTHENTICATION_GUIDE.md](https://github.com/jlbadano/ig-mcp/blob/main/AUTHENTICATION_GUIDE.md)
+        first. Never paste access tokens or app secrets.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, and where are you stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you already tried
+      description: Docs you read, commands you ran, or errors you saw (redact secrets).
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I checked the README / authentication guide for an answer.
+          required: true
+        - label: I redacted tokens and secrets from this report.
+          required: true
