@@ -1223,6 +1223,178 @@ class TestHashtagTools:
             InstagramClient._normalize_hashtag_query("two words")
 
 
+class TestDiscoveryTools:
+    """Stories, publishing limit, tagged media, business_discovery."""
+
+    @pytest.mark.asyncio
+    async def test_content_publishing_limit(self, instagram_client):
+        """Maps quota_usage + config from Graph edge."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        "quota_usage": 2,
+                        "config": {"quota_total": 50, "quota_duration": 86400},
+                    }
+                ]
+            }
+        )
+
+        result = await instagram_client.get_content_publishing_limit()
+
+        assert result.quota_usage == 2
+        assert result.quota_total == 50
+        assert result.quota_duration == 86400
+        assert (
+            instagram_client._make_request.call_args.args[1]
+            == "test_account_id/content_publishing_limit"
+        )
+        params = instagram_client._make_request.call_args.kwargs["params"]
+        assert params["fields"] == "quota_usage,config"
+
+    @pytest.mark.asyncio
+    async def test_get_stories_and_story_insights(self, instagram_client):
+        """Lists live stories and defaults Story insight metrics."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        "id": "story_1",
+                        "media_type": "IMAGE",
+                        "media_product_type": "STORY",
+                        "timestamp": "2024-05-19T23:27:28+0000",
+                    }
+                ]
+            }
+        )
+        stories = await instagram_client.get_stories(limit=10)
+        assert stories[0].id == "story_1"
+        assert stories[0].media_product_type == "STORY"
+        assert instagram_client._make_request.call_args.args[1] == (
+            "test_account_id/stories"
+        )
+
+        instagram_client.get_media_insights = AsyncMock(return_value=[])
+        await instagram_client.get_story_insights("story_1")
+        called_metrics = instagram_client.get_media_insights.call_args.args[1]
+        assert [m.value for m in called_metrics] == [
+            "reach",
+            "views",
+            "replies",
+            "shares",
+            "navigation",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_get_stories_gated_for_instagram_login(
+        self, instagram_client, mock_settings
+    ):
+        """Stories edge is Facebook Login only."""
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+
+        with pytest.raises(InstagramAPIError, match="facebook_login"):
+            await instagram_client.get_stories()
+
+    @pytest.mark.asyncio
+    async def test_get_tagged_media(self, instagram_client):
+        """Photo-tags edge maps username + media fields."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "data": [
+                    {
+                        "id": "tag_1",
+                        "username": "someone",
+                        "media_type": "IMAGE",
+                        "caption": "tagged you",
+                        "timestamp": "2024-05-19T23:27:28+0000",
+                    }
+                ]
+            }
+        )
+        tagged = await instagram_client.get_tagged_media()
+        assert tagged[0].username == "someone"
+        assert instagram_client._make_request.call_args.args[1] == (
+            "test_account_id/tags"
+        )
+
+    @pytest.mark.asyncio
+    async def test_tagged_media_gated_for_instagram_login(
+        self, instagram_client, mock_settings
+    ):
+        """Instagram Login cannot access tagging."""
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+
+        with pytest.raises(InstagramAPIError, match="facebook_login"):
+            await instagram_client.get_tagged_media()
+
+    @pytest.mark.asyncio
+    async def test_business_discovery_includes_username_in_fields(
+        self, instagram_client
+    ):
+        """Must wire target into business_discovery.username(...), unlike mcpware."""
+        instagram_client._make_request = AsyncMock(
+            return_value={
+                "id": "test_account_id",
+                "business_discovery": {
+                    "id": "17841401441775531",
+                    "username": "bluebottle",
+                    "followers_count": 267788,
+                    "media_count": 1205,
+                    "media": {
+                        "data": [
+                            {
+                                "id": "m1",
+                                "like_count": 10,
+                                "comments_count": 1,
+                                "view_count": 99,
+                            }
+                        ],
+                        "paging": {"cursors": {"after": "cursor_a"}},
+                    },
+                },
+            }
+        )
+
+        result = await instagram_client.business_discovery(
+            "@BlueBottle", include_media=True, media_limit=10
+        )
+
+        assert result.username == "bluebottle"
+        assert result.followers_count == 267788
+        assert result.media is not None and result.media[0].view_count == 99
+        assert result.media_paging == {"after": "cursor_a"}
+        fields = instagram_client._make_request.call_args.kwargs["params"]["fields"]
+        assert "business_discovery.username(BlueBottle)" in fields or (
+            "business_discovery.username(bluebottle)" in fields
+        )
+        # Username normalization lowercases? We keep case from strip @ only.
+        assert "business_discovery.username(BlueBottle){" in fields
+        assert "media.limit(10){" in fields
+        # Regression: broken mcpware form without username(...) must never ship.
+        assert "business_discovery.fields" not in fields
+        assert not fields.startswith("business_discovery{")
+
+    @pytest.mark.asyncio
+    async def test_business_discovery_gated_and_rejects_bad_username(
+        self, instagram_client, mock_settings
+    ):
+        """FB Login gate + username sanitization."""
+        with pytest.raises(InstagramAPIError, match="empty"):
+            await instagram_client.business_discovery("   ")
+        with pytest.raises(InstagramAPIError, match="underscores"):
+            await instagram_client.business_discovery("bad name!")
+
+        mock_settings.instagram_auth_mode = InstagramAuthMode.INSTAGRAM_LOGIN
+        mock_settings.is_instagram_login = True
+        mock_settings.is_facebook_login = False
+        with pytest.raises(InstagramAPIError, match="facebook_login"):
+            await instagram_client.business_discovery("bluebottle")
+
+
 class TestAuthModeConfig:
     """Tests for hybrid auth configuration."""
 

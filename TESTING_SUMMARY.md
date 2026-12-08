@@ -48,6 +48,7 @@ All tests are now **PASSING** successfully!
 - ✅ Comments: `get_media_comments`, `get_comment`, `get_comment_replies`, `reply_to_comment`, `hide_comment`, `delete_comment`, `set_media_comments_enabled`
 - ✅ Auth / tokens: `validate_access_token`, `exchange_access_token`, `refresh_access_token`, `debug_access_token`
 - ✅ Hashtags (Facebook Login only): `search_hashtag`, `get_hashtag_recent_media`, `get_hashtag_top_media`
+- ✅ Discovery: `get_content_publishing_limit` (both modes); `get_stories`, `get_tagged_media`, `business_discovery` (FB Login); `get_story_insights`
 - ✅ Pages / DMs: `get_account_pages` (FB Login), `get_conversations`, `get_conversation_messages`, `send_dm`
 - ✅ Hybrid auth: `INSTAGRAM_AUTH_MODE=facebook_login|instagram_login`
 - ✅ Optional transport: `MCP_TRANSPORT=stdio|streamable_http`

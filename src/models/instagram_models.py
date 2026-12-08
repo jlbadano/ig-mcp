@@ -91,6 +91,8 @@ class InsightMetric(str, Enum):
     VIDEO_VIEWS = "views"
     TOTAL_INTERACTIONS = "total_interactions"  # FEED, REELS, STORY (in development)
     REPOSTS = "reposts"  # FEED, REELS, STORY
+    REPLIES = "replies"  # STORY (IG Comments; regional zeros possible)
+    NAVIGATION = "navigation"  # STORY; optional breakdown=story_navigation_action_type
 
     # Profile / follows
     PROFILE_VISITS = "profile_visits"  # FEED, STORY
@@ -627,3 +629,92 @@ class HashtagMedia(BaseModel):
         if isinstance(v, str):
             return parse_graph_datetime(v)
         return v
+
+
+class ContentPublishingLimit(BaseModel):
+    """IG User content publishing quota usage (rolling window)."""
+
+    quota_usage: int
+    quota_total: Optional[int] = None
+    quota_duration: Optional[int] = None
+    note: Optional[str] = None
+
+
+class StoryMedia(BaseModel):
+    """Live story IG Media from GET /{ig-user-id}/stories (Facebook Login)."""
+
+    id: str
+    media_type: Optional[str] = None
+    media_product_type: Optional[str] = None
+    media_url: Optional[str] = None
+    permalink: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    caption: Optional[str] = None
+    timestamp: Optional[datetime] = None
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        if isinstance(v, str):
+            return parse_graph_datetime(v)
+        return v
+
+
+class TaggedMedia(BaseModel):
+    """Media where the authenticated IG User was photo-tagged (/{id}/tags)."""
+
+    id: str
+    username: Optional[str] = None
+    media_type: Optional[str] = None
+    media_url: Optional[str] = None
+    permalink: Optional[str] = None
+    caption: Optional[str] = None
+    timestamp: Optional[datetime] = None
+    like_count: Optional[int] = None
+    comments_count: Optional[int] = None
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        if isinstance(v, str):
+            return parse_graph_datetime(v)
+        return v
+
+
+class BusinessDiscoveryMedia(BaseModel):
+    """Public media nested under business_discovery field expansion."""
+
+    id: str
+    caption: Optional[str] = None
+    media_type: Optional[str] = None
+    media_url: Optional[str] = None
+    permalink: Optional[str] = None
+    timestamp: Optional[datetime] = None
+    like_count: Optional[int] = None
+    comments_count: Optional[int] = None
+    # Business Discovery documents view_count on nested media (not the media insights views metric).
+    view_count: Optional[int] = None
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def parse_timestamp(cls, v):
+        if isinstance(v, str):
+            return parse_graph_datetime(v)
+        return v
+
+
+class BusinessDiscoveryResult(BaseModel):
+    """Public profile (+ optional media) for another Business/Creator account."""
+
+    id: str
+    username: Optional[str] = None
+    name: Optional[str] = None
+    biography: Optional[str] = None
+    website: Optional[str] = None
+    profile_picture_url: Optional[str] = None
+    followers_count: Optional[int] = None
+    media_count: Optional[int] = None
+    media: Optional[List[BusinessDiscoveryMedia]] = None
+    media_paging: Optional[Dict[str, Any]] = None
+    queried_by_account_id: Optional[str] = None
+    note: Optional[str] = None

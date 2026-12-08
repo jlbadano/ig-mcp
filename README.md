@@ -28,6 +28,10 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - **Set Media Comments Enabled**: Turn comments on/off for a post
 - **Get Account Pages**: List Facebook pages connected to the account (Facebook Login only)
 - **Search Hashtag** / **Get Hashtag Recent Media** / **Get Hashtag Top Media**: Public hashtag discovery (Facebook Login + Public Content Access only)
+- **Get Content Publishing Limit**: Rolling publish quota usage (`quota_usage` / `quota_total`) — both auth modes
+- **Get Stories** / **Get Story Insights**: List live Stories (Facebook Login) and Story metrics while live (~24h)
+- **Get Tagged Media**: Media where you were photo-tagged (`/{id}/tags`) — Facebook Login only (not caption @mentions)
+- **Business Discovery**: Public profile/media for another Business/Creator via `business_discovery.username(<target>)` — Facebook Login only
 - **Get Conversations**: List Instagram DM conversations (requires messaging permission / often Advanced Access)
 - **Get Conversation Messages**: Read messages from specific conversations
 - **Send DM**: Reply to Instagram direct messages
@@ -70,10 +74,15 @@ A Model Context Protocol (MCP) server that provides seamless integration with In
 - `instagram_manage_messages` — Direct Messaging (often Advanced Access)
 - **Instagram Public Content Access** — hashtag search / recent / top media
 
+**Facebook Login** — discovery extras (Page-linked):
+- `get_stories`, `get_tagged_media`, `business_discovery` (needs `instagram_basic`, `instagram_manage_insights`, `pages_read_engagement` as applicable)
+- Instagram Login cannot list Stories, access photo-tags, or call `business_discovery` (Meta platform limits)
+
 **Instagram Login** scopes:
 - `instagram_business_basic`, `instagram_business_content_publish`
 - `instagram_business_manage_comments`, `instagram_business_manage_messages`
-- Note: hashtag Graph edges are **not** available on Instagram Login (Meta platform limit)
+- Note: hashtag Graph edges, `business_discovery`, Stories list, and photo-tags are **not** available on Instagram Login (Meta platform limit)
+- `get_content_publishing_limit` and Story insights (when you already have a Story `media_id`) still work
 
 > ⚠️ **Instagram DM Features**: Messaging often needs Advanced Access for accounts you do not own/manage. See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md).
 

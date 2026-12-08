@@ -18,8 +18,11 @@ from PIL import Image
 from .config import InstagramAuthMode, get_settings
 from .models.instagram_models import (
     AccountInsight,
+    BusinessDiscoveryMedia,
+    BusinessDiscoveryResult,
     CarouselItemType,
     ContainerStatus,
+    ContentPublishingLimit,
     DebugTokenResponse,
     DeleteCommentResponse,
     FacebookPage,
@@ -45,6 +48,8 @@ from .models.instagram_models import (
     SendDMRequest,
     SendDMResponse,
     SetMediaCommentsEnabledResponse,
+    StoryMedia,
+    TaggedMedia,
     TokenExchangeResponse,
 )
 
@@ -1108,16 +1113,24 @@ class InstagramClient:
             logger.error("Failed to publish carousel", error=str(e))
             raise InstagramAPIError(f"Failed to publish carousel: {str(e)}")
 
-    def _require_facebook_login_hashtags(self) -> None:
-        """Hashtag search is Facebook Login only (Meta platform gap)."""
+    def _require_facebook_login(self, feature: str, *, detail: str) -> None:
+        """Raise when a Meta edge needs Page-linked Facebook Login."""
         if self.settings.is_instagram_login:
             raise InstagramAPIError(
-                "Hashtag tools require INSTAGRAM_AUTH_MODE=facebook_login. "
+                f"{feature} requires INSTAGRAM_AUTH_MODE=facebook_login. {detail}"
+            )
+
+    def _require_facebook_login_hashtags(self) -> None:
+        """Hashtag search is Facebook Login only (Meta platform gap)."""
+        self._require_facebook_login(
+            "Hashtag tools",
+            detail=(
                 "Meta does not support ig_hashtag_search / recent_media / top_media "
                 "with Instagram Login. Use a Page-linked Facebook Login app, or "
                 "analyze hashtags from your own captions via the hashtag_analysis "
                 "prompt. Feature needs Instagram Public Content Access App Review."
-            )
+            ),
+        )
 
     @staticmethod
     def _normalize_hashtag_query(query: str) -> str:
@@ -1134,9 +1147,41 @@ class InstagramClient:
             )
         return name
 
+    @staticmethod
+    def _normalize_discovery_username(username: str) -> str:
+        """Strip @ and validate an Instagram username for business_discovery."""
+        name = (username or "").strip()
+        if name.startswith("@"):
+            name = name[1:]
+        name = name.strip()
+        if not name:
+            raise InstagramAPIError("target_username must not be empty")
+        if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", name):
+            raise InstagramAPIError(
+                "target_username must be 1–30 chars of letters, digits, "
+                f"periods, or underscores (got {username!r})"
+            )
+        return name
+
     _HASHTAG_MEDIA_FIELDS = (
         "id,media_type,media_url,permalink,caption,timestamp,"
         "like_count,comments_count"
+    )
+    _STORY_MEDIA_FIELDS = (
+        "id,media_type,media_product_type,media_url,permalink,"
+        "thumbnail_url,caption,timestamp"
+    )
+    _TAGGED_MEDIA_FIELDS = (
+        "id,username,media_type,media_url,permalink,caption,timestamp,"
+        "like_count,comments_count"
+    )
+    _BUSINESS_DISCOVERY_PROFILE_FIELDS = (
+        "id,username,name,biography,website,profile_picture_url,"
+        "followers_count,media_count"
+    )
+    _BUSINESS_DISCOVERY_MEDIA_FIELDS = (
+        "id,caption,media_type,media_url,permalink,timestamp,"
+        "like_count,comments_count,view_count"
     )
 
     async def search_hashtag(
@@ -1242,6 +1287,235 @@ class InstagramClient:
                 "Failed to get hashtag top media", error=str(e), hashtag_id=hashtag_id
             )
             raise InstagramAPIError(f"Failed to get hashtag top media: {str(e)}")
+
+    async def get_content_publishing_limit(
+        self,
+        *,
+        account_id: Optional[str] = None,
+        since: Optional[int] = None,
+    ) -> ContentPublishingLimit:
+        """Return current content publishing quota usage (both auth modes)."""
+        user_id = await self._resolve_account_id(account_id)
+        params: Dict[str, Any] = {"fields": "quota_usage,config"}
+        if since is not None:
+            params["since"] = int(since)
+
+        try:
+            data = await self._make_request(
+                "GET",
+                f"{user_id}/content_publishing_limit",
+                params=params,
+                use_cache=False,
+            )
+            rows = data.get("data") or []
+            if not rows:
+                raise InstagramAPIError(
+                    "content_publishing_limit returned no quota rows"
+                )
+            row = rows[0]
+            config = row.get("config") or {}
+            return ContentPublishingLimit(
+                quota_usage=int(row.get("quota_usage", 0)),
+                quota_total=config.get("quota_total"),
+                quota_duration=config.get("quota_duration"),
+                note=(
+                    "Quota is a rolling window (see quota_duration seconds). "
+                    "Read quota_total from the API — do not hard-code the limit."
+                ),
+            )
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to get content publishing limit", error=str(e))
+            raise InstagramAPIError(f"Failed to get content publishing limit: {str(e)}")
+
+    async def get_stories(
+        self,
+        *,
+        account_id: Optional[str] = None,
+        limit: int = 25,
+        after: Optional[str] = None,
+    ) -> List[StoryMedia]:
+        """List live Stories (last ~24h). Facebook Login only."""
+        self._require_facebook_login(
+            "get_stories",
+            detail=(
+                "Meta documents GET /{ig-user-id}/stories for Facebook Login "
+                "(instagram_basic + pages_read_engagement). Instagram Login cannot "
+                "list live Stories; use media IDs returned by publish_story and "
+                "get_story_insights / get_media_insights while they are live."
+            ),
+        )
+        user_id = await self._resolve_account_id(account_id)
+        params: Dict[str, Any] = {
+            "fields": self._STORY_MEDIA_FIELDS,
+            "limit": min(max(limit, 1), 50),
+        }
+        if after:
+            params["after"] = after
+
+        try:
+            data = await self._make_request(
+                "GET", f"{user_id}/stories", params=params, use_cache=False
+            )
+            return [StoryMedia(**item) for item in data.get("data", [])]
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to get stories", error=str(e))
+            raise InstagramAPIError(f"Failed to get stories: {str(e)}")
+
+    async def get_story_insights(
+        self,
+        media_id: str,
+        metrics: Optional[List[InsightMetric]] = None,
+    ) -> List[MediaInsight]:
+        """Insights for a live Story media ID (available ~24h).
+
+        Works in both auth modes when you already have the Story media ID
+        (from get_stories or publish_story). Defaults to Story-oriented metrics.
+        """
+        if not media_id or not str(media_id).strip():
+            raise InstagramAPIError("media_id must not be empty")
+        if not metrics:
+            metrics = [
+                InsightMetric.REACH,
+                InsightMetric.VIEWS,
+                InsightMetric.REPLIES,
+                InsightMetric.SHARES,
+                InsightMetric.NAVIGATION,
+            ]
+        return await self.get_media_insights(media_id, metrics)
+
+    async def get_tagged_media(
+        self,
+        *,
+        account_id: Optional[str] = None,
+        limit: int = 25,
+        after: Optional[str] = None,
+    ) -> List[TaggedMedia]:
+        """Media where this account was photo-tagged (/{ig-user-id}/tags).
+
+        Facebook Login only — Instagram Login cannot access tagging.
+        This is photo-tags, not caption @mentions.
+        """
+        self._require_facebook_login(
+            "get_tagged_media",
+            detail=(
+                "Meta Instagram Login docs state that setup cannot access tagging. "
+                "Use Facebook Login with instagram_basic, instagram_manage_comments, "
+                "and pages_read_engagement. This edge is photo-tags (/{id}/tags), "
+                "not caption @mentions."
+            ),
+        )
+        user_id = await self._resolve_account_id(account_id)
+        params: Dict[str, Any] = {
+            "fields": self._TAGGED_MEDIA_FIELDS,
+            "limit": min(max(limit, 1), 50),
+        }
+        if after:
+            params["after"] = after
+
+        try:
+            data = await self._make_request(
+                "GET", f"{user_id}/tags", params=params, use_cache=False
+            )
+            return [TaggedMedia(**item) for item in data.get("data", [])]
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error("Failed to get tagged media", error=str(e))
+            raise InstagramAPIError(f"Failed to get tagged media: {str(e)}")
+
+    async def business_discovery(
+        self,
+        target_username: str,
+        *,
+        account_id: Optional[str] = None,
+        include_media: bool = False,
+        media_limit: int = 25,
+        after: Optional[str] = None,
+    ) -> BusinessDiscoveryResult:
+        """Public data about another Business/Creator via business_discovery.
+
+        Facebook Login only. Uses Meta's required field form:
+        ``business_discovery.username(<target>){...}`` on the querying IG User.
+        """
+        self._require_facebook_login(
+            "business_discovery",
+            detail=(
+                "Meta documents business_discovery for Instagram API with Facebook "
+                "Login only (instagram_basic, instagram_manage_insights, "
+                "pages_read_engagement). Personal accounts and age-gated businesses "
+                "are not returned."
+            ),
+        )
+        username = self._normalize_discovery_username(target_username)
+        user_id = await self._resolve_account_id(account_id)
+
+        media_limit = min(max(media_limit, 1), 50)
+        expansion = self._BUSINESS_DISCOVERY_PROFILE_FIELDS
+        if include_media:
+            media_mods = f"limit({media_limit})"
+            if after:
+                # Reject cursors that could break field expansion syntax.
+                if not re.fullmatch(r"[A-Za-z0-9_=-]+", after):
+                    raise InstagramAPIError(
+                        "after cursor contains unsupported characters"
+                    )
+                media_mods += f".after({after})"
+            expansion = (
+                f"{expansion},"
+                f"media.{media_mods}{{{self._BUSINESS_DISCOVERY_MEDIA_FIELDS}}}"
+            )
+
+        # Critical: username MUST be in the field path (mcpware omitted this).
+        fields = f"business_discovery.username({username}){{{expansion}}}"
+
+        try:
+            data = await self._make_request(
+                "GET",
+                user_id,
+                params={"fields": fields},
+                use_cache=False,
+            )
+            discovered = data.get("business_discovery")
+            if not discovered:
+                raise InstagramAPIError(
+                    f"No business_discovery data for @{username} "
+                    "(account may be personal, age-gated, or not found)"
+                )
+
+            media_items: Optional[List[BusinessDiscoveryMedia]] = None
+            media_paging: Optional[Dict[str, Any]] = None
+            media_edge = discovered.pop("media", None)
+            if isinstance(media_edge, dict):
+                media_items = [
+                    BusinessDiscoveryMedia(**item)
+                    for item in media_edge.get("data", [])
+                ]
+                paging = media_edge.get("paging") or {}
+                cursors = paging.get("cursors") or {}
+                if cursors:
+                    media_paging = cursors
+
+            return BusinessDiscoveryResult(
+                **{k: v for k, v in discovered.items() if k != "media"},
+                media=media_items,
+                media_paging=media_paging,
+                queried_by_account_id=str(data.get("id") or user_id),
+                note=(
+                    "Public Business/Creator fields only. Nested media uses "
+                    "view_count (Business Discovery), not insights views."
+                ),
+            )
+        except InstagramAPIError:
+            raise
+        except Exception as e:
+            logger.error(
+                "Failed business_discovery", error=str(e), target_username=username
+            )
+            raise InstagramAPIError(f"Failed business_discovery: {str(e)}")
 
     async def get_account_pages(self) -> List[FacebookPage]:
         """Get Facebook pages connected to the account.

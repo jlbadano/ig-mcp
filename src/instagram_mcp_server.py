@@ -114,8 +114,9 @@ class InstagramMCPServer:
                 Tool(
                     name="get_media_insights",
                     description=(
-                        "Get detailed insights and analytics for a "
-                        "specific Instagram post"
+                        "Get detailed insights and analytics for a specific Instagram "
+                        "media object (feed, Reel, or live Story by media_id). For "
+                        "Story defaults prefer get_story_insights."
                     ),
                     inputSchema={
                         "type": "object",
@@ -136,6 +137,7 @@ class InstagramMCPServer:
                                     "Graph API v27 media metrics - reach, likes, "
                                     "comments, shares, saved, views, total_interactions, "
                                     "reposts, profile_visits, profile_activity, follows; "
+                                    "Story: replies, navigation; "
                                     "reels-only: ig_reels_avg_watch_time, "
                                     "ig_reels_video_view_total_time, reels_skip_rate, "
                                     "crossposted_views; facebook_views (throws if not "
@@ -603,6 +605,169 @@ class InstagramMCPServer:
                             },
                         },
                         "required": ["hashtag_id"],
+                    },
+                ),
+                Tool(
+                    name="get_content_publishing_limit",
+                    description=(
+                        "Check how many content publishes this IG User has used in the "
+                        "rolling quota window (GET /{ig-user-id}/content_publishing_limit). "
+                        "Available for Facebook Login and Instagram Login. Call before "
+                        "publish bursts; read quota_total from the response."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "account_id": {
+                                "type": "string",
+                                "description": "Instagram professional account ID (optional)",
+                            },
+                            "since": {
+                                "type": "integer",
+                                "description": (
+                                    "Optional Unix timestamp no older than 24 hours "
+                                    "to bound quota_usage"
+                                ),
+                            },
+                        },
+                    },
+                ),
+                Tool(
+                    name="get_stories",
+                    description=(
+                        "List live Story IG Media for the authenticated account "
+                        "(GET /{ig-user-id}/stories, ~24h window). Facebook Login only. "
+                        "Stories are not on the /media edge. Then call get_story_insights "
+                        "with a returned media_id."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "account_id": {
+                                "type": "string",
+                                "description": "Instagram professional account ID (optional)",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 50,
+                                "default": 25,
+                                "description": "Max results per page",
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": "Pagination cursor (optional)",
+                            },
+                        },
+                    },
+                ),
+                Tool(
+                    name="get_story_insights",
+                    description=(
+                        "Insights for a live Story media_id (defaults: reach, views, "
+                        "replies, shares, navigation). Metrics available ~24h while the "
+                        "Story is live; values under 5 may return Graph error #10. Works "
+                        "in both auth modes when you already have the media_id "
+                        "(get_stories or publish_story)."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "media_id": {
+                                "type": "string",
+                                "description": "Live Story IG Media ID",
+                            },
+                            "metrics": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string",
+                                    "enum": MEDIA_INSIGHT_METRIC_NAMES,
+                                },
+                                "description": (
+                                    "Optional Story-capable metrics override "
+                                    "(e.g. reach, views, replies, shares, navigation, "
+                                    "follows, profile_visits)"
+                                ),
+                            },
+                        },
+                        "required": ["media_id"],
+                    },
+                ),
+                Tool(
+                    name="get_tagged_media",
+                    description=(
+                        "List media where this professional account was photo-tagged "
+                        "(GET /{ig-user-id}/tags). Facebook Login only — Instagram Login "
+                        "cannot access tagging. This is photo-tags, not caption @mentions."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "account_id": {
+                                "type": "string",
+                                "description": "Instagram professional account ID (optional)",
+                            },
+                            "limit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 50,
+                                "default": 25,
+                                "description": "Max results per page",
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": "Pagination cursor (optional)",
+                            },
+                        },
+                    },
+                ),
+                Tool(
+                    name="business_discovery",
+                    description=(
+                        "Public profile (and optional media) for another Instagram "
+                        "Business or Creator via Meta business_discovery.username(<target>). "
+                        "Facebook Login only (instagram_basic, instagram_manage_insights, "
+                        "pages_read_engagement). Does not work for personal accounts."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "target_username": {
+                                "type": "string",
+                                "description": (
+                                    "Target Business/Creator username "
+                                    "(with or without leading @)"
+                                ),
+                            },
+                            "account_id": {
+                                "type": "string",
+                                "description": (
+                                    "Your IG User ID performing the query (optional)"
+                                ),
+                            },
+                            "include_media": {
+                                "type": "boolean",
+                                "default": False,
+                                "description": (
+                                    "If true, expand nested media on the target account"
+                                ),
+                            },
+                            "media_limit": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 50,
+                                "default": 25,
+                                "description": "Max nested media items when include_media",
+                            },
+                            "after": {
+                                "type": "string",
+                                "description": (
+                                    "Pagination cursor for nested media "
+                                    "(business_discovery media.after)"
+                                ),
+                            },
+                        },
+                        "required": ["target_username"],
                     },
                 ),
                 Tool(
@@ -1127,6 +1292,94 @@ class InstagramMCPServer:
                             "media": [m.model_dump(mode="json") for m in media],
                             "count": len(media),
                         },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_content_publishing_limit":
+                    limit_info = await instagram_client.get_content_publishing_limit(
+                        account_id=arguments.get("account_id"),
+                        since=arguments.get("since"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=limit_info.model_dump(mode="json"),
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_stories":
+                    stories = await instagram_client.get_stories(
+                        account_id=arguments.get("account_id"),
+                        limit=arguments.get("limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "stories": [s.model_dump(mode="json") for s in stories],
+                            "count": len(stories),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_story_insights":
+                    metrics = arguments.get("metrics")
+                    if metrics:
+                        metrics = [InsightMetric(m) for m in metrics]
+                    insights = await instagram_client.get_story_insights(
+                        arguments["media_id"], metrics
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "media_id": arguments["media_id"],
+                            "insights": [
+                                insight.model_dump(mode="json") for insight in insights
+                            ],
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "get_tagged_media":
+                    tagged = await instagram_client.get_tagged_media(
+                        account_id=arguments.get("account_id"),
+                        limit=arguments.get("limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data={
+                            "media": [m.model_dump(mode="json") for m in tagged],
+                            "count": len(tagged),
+                        },
+                        metadata={
+                            "tool": name,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        },
+                    )
+
+                elif name == "business_discovery":
+                    discovered = await instagram_client.business_discovery(
+                        arguments["target_username"],
+                        account_id=arguments.get("account_id"),
+                        include_media=arguments.get("include_media", False),
+                        media_limit=arguments.get("media_limit", 25),
+                        after=arguments.get("after"),
+                    )
+                    result = MCPToolResult(
+                        success=True,
+                        data=discovered.model_dump(mode="json"),
                         metadata={
                             "tool": name,
                             "timestamp": datetime.utcnow().isoformat(),
