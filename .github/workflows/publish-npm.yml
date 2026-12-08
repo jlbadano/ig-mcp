@@ -1,0 +1,88 @@
+name: Publish npm package
+
+on:
+  # One-shot / first publish (and any intentional re-publish attempt).
+  workflow_dispatch:
+  # Auto-publish when package.json lands on main (version-change gate below).
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish @jlbadano/ig-mcp
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Decide whether to publish
+        id: gate
+        run: |
+          set -euo pipefail
+          CURRENT="$(node -p "require('./package.json').version")"
+          echo "version=${CURRENT}" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "Publishing via workflow_dispatch (version ${CURRENT})."
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            echo "No parent commit; publishing version ${CURRENT}."
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREVIOUS="$(git show HEAD^:package.json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")"
+          if [ "${PREVIOUS}" = "${CURRENT}" ]; then
+            echo "package.json version unchanged (${CURRENT}); skipping publish."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "package.json version changed ${PREVIOUS} → ${CURRENT}; will publish."
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        if: steps.gate.outputs.should_publish == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify package bin
+        if: steps.gate.outputs.should_publish == 'true'
+        run: npm run test:bin
+
+      - name: Skip if version already on npm
+        if: steps.gate.outputs.should_publish == 'true'
+        id: existing
+        run: |
+          set -euo pipefail
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="${{ steps.gate.outputs.version }}"
+          if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+            echo "Version ${VERSION} is already published; skipping."
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Version ${VERSION} is not on npm yet."
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to npm
+        if: steps.gate.outputs.should_publish == 'true' && steps.existing.outputs.already_published != 'true'
+        run: npm publish --access public
+        env:
+          # setup-node writes .npmrc that reads NODE_AUTH_TOKEN. Never echo this.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
