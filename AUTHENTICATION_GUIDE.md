@@ -48,15 +48,18 @@ FACEBOOK_APP_SECRET=your_meta_app_secret
 
 ### Feature notes (Instagram Login)
 - ✅ Profile, media, publish (feed/reel/story/carousel), insights, comment moderation, DMs (with messaging permission)
+- ✅ `get_content_publishing_limit` and `get_story_insights` (when you already have a Story media ID from `publish_story`)
 - ✅ Token tools: `exchange_access_token`, `refresh_access_token`, `debug_access_token`
 - ❌ Facebook Page discovery (`get_account_pages`)
 - ❌ Hashtag search / recent / top media (use `facebook_login` + Public Content Access)
+- ❌ `get_stories`, `get_tagged_media`, `business_discovery` (Meta: Instagram Login cannot access tagging / business discovery / Stories list)
 - ❌ Product tagging / partnership ads (Meta platform limits)
 - Messaging host is `graph.instagram.com` (`me/conversations`, `/{ig-user-id}/messages`)
 
 ### Feature notes (Facebook Login)
 - ✅ Everything Instagram Login has, plus `get_account_pages`
 - ✅ Hashtag tools when Public Content Access is approved: `search_hashtag`, `get_hashtag_recent_media`, `get_hashtag_top_media`
+- ✅ Discovery: `get_stories`, `get_story_insights`, `get_tagged_media` (photo-tags), `business_discovery.username(<target>)`
 - ✅ Token tools: `exchange_access_token`, `debug_access_token` (`refresh_access_token` is Instagram Login–only)
 
 ### Refresh long-lived Instagram Login tokens
@@ -181,6 +184,9 @@ You are in Instagram Login mode. Page discovery is intentionally unavailable —
 ### Issue: Hashtag tools require facebook_login
 Meta only exposes `ig_hashtag_search` / `recent_media` / `top_media` on Facebook Login. Switch `INSTAGRAM_AUTH_MODE=facebook_login`, ensure Instagram Public Content Access App Review, and call `search_hashtag` then recent/top media tools. Own-caption analysis still works via the `hashtag_analysis` prompt in either mode.
 
+### Issue: Discovery tools require facebook_login
+`get_stories`, `get_tagged_media`, and `business_discovery` need Facebook Login. Instagram Login can still use `get_content_publishing_limit` and `get_story_insights` when you already have a Story `media_id` (e.g. from `publish_story`). `get_tagged_media` is photo-tags (`/{id}/tags`), not caption @mentions. `business_discovery` only returns other Business/Creator accounts and uses `business_discovery.username(<target>){...}` on your IG User.
+
 ### Issue: Insufficient messaging permissions
 See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often required for accounts you do not own.
 
@@ -199,6 +205,7 @@ See [INSTAGRAM_DM_SETUP.md](INSTAGRAM_DM_SETUP.md). Advanced Access often requir
 | `pages_read_engagement` | Often required with comment tools |
 | `instagram_manage_messages` | DMs (often Advanced Access) |
 | Instagram Public Content Access | Hashtag search / recent / top media (App Review feature) |
+| `instagram_manage_insights` | Also required for `business_discovery` and Story/media insights |
 
 ### Instagram Login
 | Permission | Purpose |
