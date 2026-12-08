@@ -591,6 +591,8 @@ python -m pytest tests/test_instagram_client.py
 
 ### Contributing
 
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, pull request guidelines, and scope. Participation is covered by our [Code of Conduct](CODE_OF_CONDUCT.md). Security reports: [SECURITY.md](SECURITY.md).
+
 1. Fork the repository
 2. Create a feature branch (`git checkout -b feature/amazing-feature`)
 3. Commit your changes (`git commit -m 'Add amazing feature'`)
