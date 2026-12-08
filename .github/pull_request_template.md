@@ -12,7 +12,7 @@
 
 ## Checklist
 
-- [ ] I read [CONTRIBUTING.md](https://github.com/jlbadano/ig-mcp/blob/main/CONTRIBUTING.md) and follow the [Code of Conduct](https://github.com/jlbadano/ig-mcp/blob/main/CODE_OF_CONDUCT.md)
+- [ ] I read [CONTRIBUTING.md](../CONTRIBUTING.md) and follow the [Code of Conduct](../CODE_OF_CONDUCT.md)
 - [ ] This PR is focused and does not include unrelated changes
 - [ ] I did **not** commit secrets (tokens, app secrets, `.env` files, private keys)
 - [ ] Docs are updated if user-facing behavior or setup changed
