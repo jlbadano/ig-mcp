@@ -183,7 +183,9 @@ def assert_safe_outbound_url(url: str, *, field_name: str = "url") -> str:
         return raw
 
     try:
-        addrinfos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        addrinfos = socket.getaddrinfo(
+            host, parsed.port or 443, type=socket.SOCK_STREAM
+        )
     except socket.gaierror as exc:
         raise ValueError(f"{field_name} hostname could not be resolved") from exc
 

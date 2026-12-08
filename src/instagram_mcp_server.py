@@ -1853,9 +1853,9 @@ Please provide:
             class SharedSecretAuthMiddleware(BaseHTTPMiddleware):
                 async def dispatch(self, request: Request, call_next) -> Response:
                     provided = request.headers.get("authorization", "")
-                    authorized = len(provided) == len(expected) and secrets.compare_digest(
-                        provided, expected
-                    )
+                    authorized = len(provided) == len(
+                        expected
+                    ) and secrets.compare_digest(provided, expected)
                     if not authorized:
                         return JSONResponse(
                             {"error": "unauthorized"},
