@@ -36,6 +36,14 @@ src.instagram\_mcp\_server module
    :show-inheritance:
    :undoc-members:
 
+src.security\_utils module
+--------------------------
+
+.. automodule:: src.security_utils
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 Module contents
 ---------------
 
