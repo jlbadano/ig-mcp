@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "instagram": {
+      "command": "npx",
+      "args": ["-y", "@jlbadano/ig-mcp"],
+      "env": {
+        "INSTAGRAM_AUTH_MODE": "facebook_login",
+        "INSTAGRAM_ACCESS_TOKEN": "",
+        "FACEBOOK_APP_ID": "",
+        "FACEBOOK_APP_SECRET": "",
+        "INSTAGRAM_BUSINESS_ACCOUNT_ID": ""
+      }
+    }
+  }
+}

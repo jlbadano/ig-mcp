@@ -3,7 +3,11 @@
 [![MSeeP.ai Security Assessment Badge](https://mseep.net/pr/jlbadano-ig-mcp-badge.png)](https://mseep.ai/app/jlbadano-ig-mcp)
 # Instagram MCP Server
 
+<!-- mcp-name: io.github.jlbadano/ig-mcp -->
+
 A Model Context Protocol (MCP) server that provides seamless integration with Instagram's Graph API, enabling AI applications to interact with Instagram Business accounts programmatically.
+
+**Quick install:** `npx -y @jlbadano/ig-mcp` (Node wrapper → Python runtime via `uvx`; see [Installation](#installation)).
 
 ## Features
 
@@ -299,26 +303,99 @@ curl -X GET "https://graph.facebook.com/v19.0/oauth/access_token?grant_type=fb_e
 
 ## Installation
 
+### Recommended: `npx` (no TypeScript rewrite)
+
+The published npm package `@jlbadano/ig-mcp` is a **thin Node launcher**. It bootstraps [Astral uv](https://docs.astral.sh/uv/) if needed, then runs this repo’s **Python** MCP server with `uvx` (stdio by default; Streamable HTTP still via `MCP_TRANSPORT`).
+
+```bash
+npx -y @jlbadano/ig-mcp
+```
+
+Requires **Node.js 18+**. First run may install `uv` and resolve Python deps; later launches reuse the `uvx` cache.
+
+#### Cursor
+
+Add to Cursor MCP settings (or `.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "instagram": {
+      "command": "npx",
+      "args": ["-y", "@jlbadano/ig-mcp"],
+      "env": {
+        "INSTAGRAM_AUTH_MODE": "facebook_login",
+        "INSTAGRAM_ACCESS_TOKEN": "your_access_token",
+        "FACEBOOK_APP_ID": "your_app_id",
+        "FACEBOOK_APP_SECRET": "your_app_secret",
+        "INSTAGRAM_BUSINESS_ACCOUNT_ID": "your_ig_business_account_id"
+      }
+    }
+  }
+}
+```
+
+#### Claude Desktop
+
+Edit `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`; Windows: `%APPDATA%\Claude\`):
+
+```json
+{
+  "mcpServers": {
+    "instagram": {
+      "command": "npx",
+      "args": ["-y", "@jlbadano/ig-mcp"],
+      "env": {
+        "INSTAGRAM_AUTH_MODE": "facebook_login",
+        "INSTAGRAM_ACCESS_TOKEN": "your_access_token",
+        "FACEBOOK_APP_ID": "your_app_id",
+        "FACEBOOK_APP_SECRET": "your_app_secret",
+        "INSTAGRAM_BUSINESS_ACCOUNT_ID": "your_ig_business_account_id"
+      }
+    }
+  }
+}
+```
+
+#### Claude Code
+
+```bash
+claude mcp add instagram -- npx -y @jlbadano/ig-mcp
+```
+
+Then set the Instagram/Facebook env vars in the MCP server env (or shell) as below. A Claude Code plugin stub lives under [`.claude-plugin/`](.claude-plugin/) pointing at the same `npx` command.
+
+Instagram Login (no Page) — same command, different env:
+
+```json
+"env": {
+  "INSTAGRAM_AUTH_MODE": "instagram_login",
+  "INSTAGRAM_ACCESS_TOKEN": "your_access_token",
+  "FACEBOOK_APP_ID": "your_app_id",
+  "FACEBOOK_APP_SECRET": "your_app_secret",
+  "INSTAGRAM_USER_ID": "your_ig_user_id"
+}
+```
+
+### From source (Python)
+
 1. **Clone the repository**:
 ```bash
-git clone <repository-url>
+git clone https://github.com/jlbadano/ig-mcp.git
 cd ig-mcp
 ```
 
 2. **Install dependencies**:
 ```bash
 pip install -r requirements.txt
+# or: pip install -e .
+# or: uvx --from . ig-mcp
 ```
 
 3. **Set up environment variables**:
 ```bash
-cp .env.example .env
+cp env.example .env
 # Edit .env with your Instagram API credentials
-```
-
-4. **Configure the MCP server**:
-```bash
-# Edit config.json with your specific settings
 ```
 
 ## Configuration
@@ -340,14 +417,18 @@ INSTAGRAM_BUSINESS_ACCOUNT_ID=your_instagram_business_account_id
 ```
 
 ### MCP Client Configuration
-Add this to your MCP client configuration (e.g., Claude Desktop). See also [`config/mcp_client_config.json`](config/mcp_client_config.json):
+
+Prefer the **`npx`** snippets above. For a checked-in example (npx + python fallback notes), see [`config/mcp_client_config.json`](config/mcp_client_config.json).
+
+Local Python (dev) alternative:
 
 ```json
 {
   "mcpServers": {
     "instagram": {
       "command": "python",
-      "args": ["/path/to/ig-mcp/src/instagram_mcp_server.py"],
+      "args": ["-m", "src.instagram_mcp_server"],
+      "cwd": "/path/to/ig-mcp",
       "env": {
         "INSTAGRAM_AUTH_MODE": "facebook_login",
         "INSTAGRAM_ACCESS_TOKEN": "your_access_token",
@@ -459,19 +540,42 @@ The server provides comprehensive error handling for common scenarios:
 ### Project Structure
 ```
 ig-mcp/
+├── bin/ig-mcp.js                  # npm/npx → uvx Python launcher
+├── package.json                   # @jlbadano/ig-mcp (npm)
+├── server.json                    # MCP registry metadata
 ├── src/
 │   ├── instagram_mcp_server.py    # Main MCP server
 │   ├── instagram_client.py        # Instagram API client
-│   ├── models/                    # Data models
-│   ├── tools/                     # MCP tools implementation
-│   ├── resources/                 # MCP resources implementation
-│   └── prompts/                   # MCP prompts implementation
+│   └── models/                    # Data models
 ├── tests/                         # Unit and integration tests
 ├── config/                        # Configuration files
+├── setup.py                       # PyPI package name: ig-mcp
 ├── requirements.txt               # Python dependencies
-├── .env.example                   # Environment variables template
+├── env.example                    # Environment variables template
 └── README.md                      # This file
 ```
+
+### Publishing (`npx` / PyPI)
+
+Maintainers (do **not** publish from CI unless intentionally wired):
+
+1. Bump **the same** `version` in `package.json` and `setup.py` (and `server.json` / `.claude-plugin/plugin.json` when cutting a release).
+2. **npm** (scoped public package):
+   ```bash
+   npm login   # or NPM_TOKEN
+   npm publish --access public
+   ```
+   Package: `@jlbadano/ig-mcp` — users run `npx -y @jlbadano/ig-mcp`.
+3. **PyPI** (optional but recommended for `uvx ig-mcp==x.y.z` without the npm-bundled sources):
+   ```bash
+   python -m pip install build twine
+   python -m build
+   twine upload dist/*
+   ```
+   Package name is **`ig-mcp`** (the old name `instagram-mcp-server` on PyPI is a different project).
+4. Optional MCP Registry: after npm is live, publish `server.json` with [mcp-publisher](https://github.com/modelcontextprotocol/registry) (`mcpName` in `package.json` must stay `io.github.jlbadano/ig-mcp`).
+
+Override the Python source the wrapper launches with `IG_MCP_PYTHON_PACKAGE` (local path, `git+https://…`, or a PyPI spec such as `ig-mcp==1.0.0`).
 
 ### Running Tests
 ```bash

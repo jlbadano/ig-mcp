@@ -3,16 +3,47 @@
 Setup script for Instagram MCP Server.
 """
 
-from setuptools import setup, find_packages
+from setuptools import find_packages, setup
 
 with open("README.md", "r", encoding="utf-8") as fh:
     long_description = fh.read()
 
+# Keep npm/uvx installs lean: requirements.txt still lists optional/dev tools for
+# local workflows, but install_requires should only pull runtime packages.
+_DEV_OR_OPTIONAL_PREFIXES = (
+    "pytest",
+    "black",
+    "isort",
+    "flake8",
+    "mypy",
+    "bandit",
+    "safety",
+    "memory-profiler",
+    "locust",
+    "redis",  # optional cache backend
+    "sqlalchemy",  # optional persistence
+    "alembic",
+)
+
+
+def _is_runtime_requirement(line: str) -> bool:
+    package = line.split("=", 1)[0].split(">", 1)[0].split("<", 1)[0].strip().lower()
+    return not any(package.startswith(prefix) for prefix in _DEV_OR_OPTIONAL_PREFIXES)
+
+
 with open("requirements.txt", "r", encoding="utf-8") as fh:
-    requirements = [line.strip() for line in fh if line.strip() and not line.startswith("#")]
+    requirements = [
+        line.strip()
+        for line in fh
+        if line.strip()
+        and not line.startswith("#")
+        and _is_runtime_requirement(line.strip())
+    ]
 
 setup(
-    name="instagram-mcp-server",
+    # PyPI name `instagram-mcp-server` is taken by an unrelated project.
+    # Publish this repo as `ig-mcp` (matches GitHub / npm scope).
+    name="ig-mcp",
     version="1.0.0",
     author="José Luis Badano",
     author_email="",
@@ -55,11 +86,12 @@ setup(
     },
     entry_points={
         "console_scripts": [
-            "instagram-mcp-server=src.instagram_mcp_server:main",
+            "ig-mcp=src.instagram_mcp_server:cli",
+            "instagram-mcp-server=src.instagram_mcp_server:cli",
         ],
     },
     include_package_data=True,
     package_data={
         "": ["*.md", "*.txt", "*.yml", "*.yaml", "*.json"],
     },
-) 
+)
