@@ -46,4 +46,4 @@ mypy>=1.7.0
 # Optional: For advanced features
 redis>=5.0.0  # For caching
 sqlalchemy>=2.0.0  # For data persistence
-alembic>=1.13.0  # For database migrations 
+alembic>=1.20.1  # For database migrations 
