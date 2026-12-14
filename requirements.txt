@@ -38,7 +38,7 @@ pytest-cov>=4.1.0
 pytest-mock>=3.12.0
 
 # Development tools
-black>=23.0.0
+black>=26.10.1
 isort>=5.12.0
 flake8>=6.0.0
 mypy>=1.7.0
