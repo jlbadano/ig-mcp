@@ -26,7 +26,7 @@ pillow>=10.0.0
 
 # Logging and monitoring
 structlog>=23.2.0
-rich>=13.7.0
+rich>=15.0.0
 
 # Date/time handling
 python-dateutil>=2.8.2
