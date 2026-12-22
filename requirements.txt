@@ -7,7 +7,7 @@ httpx>=0.25.0
 requests>=2.31.0
 
 # Optional Streamable HTTP MCP transport (MCP_TRANSPORT=streamable_http)
-uvicorn>=0.27.0
+uvicorn>=0.54.0
 starlette>=1.7.0
 
 # Environment and configuration
