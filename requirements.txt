@@ -1,6 +1,5 @@
 # Core MCP dependencies
 mcp>=1.0.0
-fastmcp>=0.1.0
 
 # HTTP client for Instagram API
 httpx>=0.25.0
