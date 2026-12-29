@@ -34,7 +34,7 @@ All tests are now **PASSING** successfully!
 - ✅ **Configuration Management** - Pydantic V2 compatible
 - ✅ **Instagram API Client** - Full async implementation
 - ✅ **Data Models** - Complete Pydantic models for all API structures
-- ✅ **MCP Server** - FastMCP-based server with tools, resources, and prompts
+- ✅ **MCP Server** - Official `mcp` Python SDK server with tools, resources, and prompts
 - ✅ **Error Handling** - Comprehensive error management
 - ✅ **Rate Limiting** - Built-in throttling and backoff
 - ✅ **Caching** - In-memory caching with TTL
